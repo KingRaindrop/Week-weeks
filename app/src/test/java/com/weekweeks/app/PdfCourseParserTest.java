@@ -232,6 +232,39 @@ public class PdfCourseParserTest {
     }
 
     @Test
+    public void separateUtf16CourseStarDoesNotBecomeAmpersand() throws Exception {
+        String title = "虚构电路实验";
+        for (boolean hex : new boolean[]{false, true}) {
+            String content = "BT /F1 9 Tf 0 1 -1 0 100 202.93 Tm "
+                    + encodedText(title, StandardCharsets.UTF_16BE, false, hex)
+                    + " 0 1 -1 0 114 202.93 Tm " + encodedText("★", StandardCharsets.UTF_16BE, false, hex)
+                    + " ET BT /F1 8 Tf 0 1 -1 0 126 202.93 Tm "
+                    + encodedText("(9-10节)2-4周/场地:Lab/教师:Tutor", StandardCharsets.UTF_16BE, false, hex) + " ET";
+            PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
+                    realPdf(objectsWithContent(content, null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
+            check(result.courses.size() == 1, "decorated course is missing");
+            PdfCourseParser.ParsedCourse course = result.courses.get(0);
+            check(course.name.equals(title), "decoration leaked into title: " + course.name);
+            check(course.day == 1 && course.period == 9 && course.endPeriod == 10,
+                    "decoration affected weekday or lessons");
+            check(course.weeks.equals("2-4周") && course.room.equals("Lab") && course.teacher.equals("Tutor"),
+                    "decoration affected weeks, room or teacher");
+        }
+    }
+
+    @Test
+    public void literalAmpersandsArePreservedInCourseNames() throws Exception {
+        assertEncodedCourse("R&D & Design", StandardCharsets.US_ASCII, false, false);
+        String title = "虚构A&B";
+        String content = "BT /F1 9 Tf 1 0 0 1 99.08 500 Tm <" + utf16Hex(title) + "> Tj "
+                + "0 -12 Td <0026> Tj 0 -12 Td <" + utf16Hex("第1节 1-16周") + "> Tj ET";
+        PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
+                realPdf(objectsWithContent(content, null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
+        check(result.courses.size() == 1 && result.courses.get(0).name.equals(title + "&"),
+                "literal ampersands including a separate final glyph must survive");
+    }
+
+    @Test
     public void testUtf16WithBom() throws Exception {
         assertEncodedCourse("高等数学", StandardCharsets.UTF_16BE, true, false);
         assertEncodedCourse("学校", StandardCharsets.UTF_16LE, true, true);

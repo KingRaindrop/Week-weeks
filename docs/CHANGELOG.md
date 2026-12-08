@@ -4,6 +4,12 @@
 
 ---
 
+## v1.2.11
+
+源码和正式 APK 版本为 `1.2.11` / `versionCode 14`。下载：[Week weeks 1.2.11 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.11/week-weeks-1.2.11.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.11)。
+
+- 修复部分文字型 PDF 的装饰星标被误读成课名末尾 `&` 的问题；原课名中的 `&` 保留。已导入的课名不会自动更改。
+
 ## v1.2.10
 
 源码和正式 APK 版本为 `1.2.10` / `versionCode 13`。下载：[Week weeks 1.2.10 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.10/week-weeks-1.2.10.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.10)。

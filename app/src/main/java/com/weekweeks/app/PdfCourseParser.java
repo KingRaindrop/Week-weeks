@@ -776,7 +776,9 @@ final class PdfCourseParser {
         }
         if (isEvenLength(bytes)) {
             String utf16 = strictDecode(bytes, 0, StandardCharsets.UTF_16BE);
-            if (utf16 != null && hasReadableText(utf16)) {
+            // Once this font has UTF-16 evidence, standalone symbols are valid too.
+            // For example, ★ (26 05) otherwise falls back to Latin-1 and trims to '&'.
+            if (utf16 != null && (preferUtf16 || hasReadableText(utf16))) {
                 return utf16;
             }
         }
