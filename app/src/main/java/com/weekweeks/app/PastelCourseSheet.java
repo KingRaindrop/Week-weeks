@@ -853,7 +853,19 @@ final class PastelCourseSheet {
         body.addView(inputGroup, inputGroupParams);
         inputGroup.addView(style.heading(s(R.string.sheet_your_timetable)));
 
-        EditText input = input(s(R.string.sheet_paste_input_hint), "");
+        TextView error = style.caption("");
+        error.setTextColor(colors.error);
+        error.setPadding(dp(16), dp(6), dp(16), 0);
+        error.setVisibility(View.GONE);
+        error.setMaxLines(6);
+        error.setEllipsize(TextUtils.TruncateAt.END);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+
+        PasteImportField input = new PasteImportField(context, () -> error.post(() -> {
+            error.setText(s(R.string.sheet_paste_too_long, TextTimetableParser.MAX_TEXT_CHARS));
+            error.setVisibility(View.VISIBLE);
+        }));
+        styleInput(input, s(R.string.sheet_paste_input_hint), "");
         style.field(input);
         input.setSingleLine(false);
         input.setMinLines(6);
@@ -861,8 +873,12 @@ final class PastelCourseSheet {
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(TextTimetableParser.MAX_TEXT_CHARS)});
         input.setContentDescription(s(R.string.sheet_paste_input_desc));
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable editable) { error.setVisibility(View.GONE); }
+        });
         inputHolder[0] = input;
         if (restoredState != null) {
             input.setText(restoredState.getString("text", ""));
@@ -877,19 +893,7 @@ final class PastelCourseSheet {
         useExample.setOnClickListener(v -> setText(input, example));
         android.widget.Button paste = new android.widget.Button(context);
         paste.setText(R.string.sheet_paste_clipboard);
-        paste.setOnClickListener(v -> {
-            android.content.ClipboardManager clipboard =
-                    (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip() != null
-                    && clipboard.getPrimaryClip().getItemCount() > 0) {
-                CharSequence clip = clipboard.getPrimaryClip().getItemAt(0).coerceToText(context);
-                if (clip != null) {
-                    String value = clip.toString();
-                    setText(input, value.length() > TextTimetableParser.MAX_TEXT_CHARS
-                            ? value.substring(0, TextTimetableParser.MAX_TEXT_CHARS) : value);
-                }
-            }
-        });
+        paste.setOnClickListener(v -> input.pasteClipboard(true));
         android.widget.Button copyExample = new android.widget.Button(context);
         copyExample.setText(R.string.sheet_copy_example);
         copyExample.setOnClickListener(v -> {
@@ -914,13 +918,6 @@ final class PastelCourseSheet {
         inputGroup.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
 
         root.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView error = style.caption("");
-        error.setTextColor(colors.error);
-        error.setPadding(dp(16), dp(6), dp(16), 0);
-        error.setVisibility(View.GONE);
-        error.setMaxLines(6);
-        error.setEllipsize(TextUtils.TruncateAt.END);
         root.addView(error, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout buttons = row();
@@ -1418,25 +1415,22 @@ final class PastelCourseSheet {
                     error.setVisibility(View.VISIBLE);
                 }
             };
-            Runnable reviewedPersist=() -> reviewSave(candidate,eventConflicts,persist);
             // A restored conflict must remember a preceding explicit “save without reminder”.
-            if(restoredState!=null && "time_conflict".equals(restoredState.getString("confirmation"))
+            if (restoredState != null && "time_conflict".equals(restoredState.getString("confirmation"))
                     && restoredState.getBoolean("conflict_no_reminder")) {
-                candidate.remindMinutes=PersonalEvent.NO_REMINDER; conflictNoReminder=true;
+                candidate.remindMinutes = PersonalEvent.NO_REMINDER;
+                conflictNoReminder = true;
                 restoredState.remove("conflict_no_reminder");
             } else {
-                conflictNoReminder=false;
+                conflictNoReminder = false;
             }
-            if (restoreExpiredConfirmation || (candidate.repeat==0 && candidate.reminderExpired(System.currentTimeMillis()))) {
-                activeReminderConfirmation = confirmChoice("expired_reminder", s(R.string.sheet_reminder_passed_title),
-                        s(R.string.sheet_reminder_passed_message),
-                        s(R.string.sheet_save_without_reminder), s(R.string.sheet_go_back_edit), false, () -> {
-                            candidate.remindMinutes = PersonalEvent.NO_REMINDER; conflictNoReminder=true;
-                            reviewedPersist.run();
-                        });
-            } else {
-                reviewedPersist.run();
-            }
+            Runnable reviewedPersist = () -> reviewSave(candidate, eventConflicts, () -> {
+                // While a time-conflict review is open, the last trigger can become due.
+                if (!confirmNoUpcomingReminder(candidate, persist)) persist.run();
+            });
+            if (confirmNoUpcomingReminder(candidate, reviewedPersist)) return;
+            // If the restored reminder prompt no longer applies, leave the editor open.
+            if (!restoreExpiredConfirmation) reviewedPersist.run();
         };
         save.setOnClickListener(v -> saveAction.run(false));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(48), 1);
@@ -1485,6 +1479,20 @@ final class PastelCourseSheet {
             saveAction.run(false);
         }
         else restoreEditorConfirmation(restoredState, dialog, requestDelete);
+    }
+
+    private boolean confirmNoUpcomingReminder(PersonalEvent candidate, Runnable onConfirm) {
+        if (!EventReminderRules.needsNoReminderConfirmation(candidate, System.currentTimeMillis())) return false;
+        boolean repeating = candidate.repeat != EventSeries.ONCE;
+        activeReminderConfirmation = confirmChoice("expired_reminder",
+                s(repeating ? R.string.sheet_no_future_repeat_reminder_title : R.string.sheet_reminder_passed_title),
+                s(repeating ? R.string.sheet_no_future_repeat_reminder_message : R.string.sheet_reminder_passed_message),
+                s(R.string.sheet_save_without_reminder), s(R.string.sheet_go_back_edit), false, () -> {
+                    candidate.remindMinutes = PersonalEvent.NO_REMINDER;
+                    conflictNoReminder = true;
+                    onConfirm.run();
+                });
+        return true;
     }
 
     private interface EventSaveAction { void run(boolean restoreExpiredConfirmation); }
@@ -2148,9 +2156,15 @@ final class PastelCourseSheet {
 
     private EditText input(String hint, String value) {
         EditText edit = new EditText(context);
+        styleInput(edit, hint, value);
+        edit.setSingleLine(true);
+        edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MAX_FIELD_LENGTH)});
+        return edit;
+    }
+
+    private void styleInput(EditText edit, String hint, String value) {
         edit.setHint(hint);
         edit.setText(value == null ? "" : value);
-        edit.setSingleLine(true);
         edit.setTextSize(15);
         edit.setTextColor(ink);
         edit.setHintTextColor(muted);
@@ -2164,7 +2178,6 @@ final class PastelCourseSheet {
         }
         edit.setPadding(dp(14), dp(12), dp(14), dp(12));
         edit.setMinHeight(dp(48));
-        edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MAX_FIELD_LENGTH)});
         StateListDrawable states = new StateListDrawable();
         GradientDrawable focused = round(field, 14);
         focused.setStroke(dp(1.5f), coral);
@@ -2173,7 +2186,6 @@ final class PastelCourseSheet {
         states.addState(new int[]{android.R.attr.state_focused}, focused);
         states.addState(new int[]{}, normal);
         edit.setBackground(states);
-        return edit;
     }
 
     private LinearLayout.LayoutParams fieldParams() {

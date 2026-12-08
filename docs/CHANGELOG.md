@@ -4,6 +4,17 @@
 
 ---
 
+## v1.2.10
+
+源码和正式 APK 版本为 `1.2.10` / `versionCode 13`。下载：[Week weeks 1.2.10 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.10/week-weeks-1.2.10.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.10)。
+
+- 点按周视图或列表左上角的标题，可按「课程表 → 日程表 → 课日程表」循环切换显示内容，不改变当前浏览日期或布局。重启后保留所选模式。
+- 粘贴课表超出 20,000 字符时拒绝整次操作并保留现有草稿；导入确认前可核对新增、更新和跳过的记录，以及教室、教师的旧值和新值。
+- 重复日程已无可排提醒时，保存前明确提示；修改无关课程或日程时保留未变更的提醒，不重复提交已经到点、正等待系统投递的通知。
+- 课程冲突按学期起止日内的实际日期和节次判断，计入单次调课和停课，不因学期首尾不存在的课次阻止保存。
+
+Debug 和 Release 各通过 429 项单元测试；Release Lint 为 0 错误、7 项既有警告。MuMu Android 12 独立测试版通过 581 项设备断言，并以屏幕坐标验证周视图／列表的切换及冷启动后的模式保留。正式 APK 不包含本地字体或课表夹具。
+
 ## v1.2.9 · 2026-11-22
 
 源码和正式 APK 版本为 `1.2.9` / `versionCode 12`。下载：[Week weeks 1.2.9 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.9/week-weeks-1.2.9.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.9)。沿用 v1.2.8 的应用包名和签名，可覆盖安装。

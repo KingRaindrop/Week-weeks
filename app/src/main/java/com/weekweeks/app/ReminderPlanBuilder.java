@@ -19,45 +19,79 @@ final class ReminderPlanBuilder {
 
     static List<ReminderScheduler.Entry> build(List<Course> courses,
             List<PersonalEvent> events, long now, CourseDetails details) {
+        return build(courses, events, now, details, false);
+    }
+
+    /** Complete effective rules for matching; passing the cutoff belongs to actual alarm submission. */
+    static List<ReminderScheduler.Entry> buildForMatching(List<Course> courses,
+            List<PersonalEvent> events, CourseDetails details) {
+        return build(courses, events, 0L, details, true);
+    }
+
+    private static List<ReminderScheduler.Entry> build(List<Course> courses,
+            List<PersonalEvent> events, long after, CourseDetails details, boolean forMatching) {
         List<ReminderScheduler.Entry> entries = new ArrayList<>();
-        Set<Integer> usedRequestCodes = new HashSet<>();
+        // The reconciler reserves the codes of retained entries before assigning incoming ones.
+        Set<Integer> usedRequestCodes = forMatching ? null : new HashSet<>();
         for (Course course : courses) {
             if (course.temporary || course.name == null || course.name.trim().isEmpty()) continue;
-            addCourse(entries, usedRequestCodes, course, details, now, courseRequestCode(course));
-            for(LessonSchedule.Change change:course.changes.values()) {
-                if(change.target==0 || !details.activeChange(course,change)) continue;
-                Course moved=LessonSchedule.project(course,change.source,change);
-                addCourse(entries,usedRequestCodes,moved,details,now,occurrenceCode(courseRequestCode(course),change.source));
+            int baseCode = courseRequestCode(course);
+            addCourse(entries, usedRequestCodes, course, details, after, baseCode);
+            for (LessonSchedule.Change change : course.changes.values()) {
+                if (change.target == 0 || !details.activeChange(course, change)) continue;
+                Course moved = LessonSchedule.project(course, change.source, change);
+                addCourse(entries, usedRequestCodes, moved, details, after, occurrenceCode(baseCode, change.source));
             }
         }
         for (PersonalEvent event : events) {
-            int baseCode=eventRequestCode(event);
-            if(event.repeat==EventSeries.ONCE) { addEvent(entries,usedRequestCodes,event,now,baseCode); continue; }
-            if(event.remindMinutes>=0) {
-                RepeatAlarm rule=RepeatAlarm.from(event);
-                if(rule.next(now,event.remindMinutes)>0) entries.add(new ReminderScheduler.Entry(reserve(baseCode,usedRequestCodes),
-                        event.title,event.timeLabel(),event.location,event.remindMinutes,new long[0],ReminderScheduler.KIND_EVENT,rule));
+            int baseCode = eventRequestCode(event);
+            if (event.repeat == EventSeries.ONCE) {
+                addEvent(entries, usedRequestCodes, event, after, baseCode);
+                continue;
             }
-            for(int source:event.changes.keySet()) {
-                PersonalEvent moved=EventSeries.occurrence(event,source);
-                if(moved!=null) addEvent(entries,usedRequestCodes,moved,now,occurrenceCode(baseCode,source));
+            if (event.remindMinutes >= 0) {
+                RepeatAlarm rule = RepeatAlarm.from(event);
+                if (forMatching || rule.next(after, event.remindMinutes) > 0L) {
+                    entries.add(new ReminderScheduler.Entry(reserve(baseCode, usedRequestCodes),
+                            event.title, event.timeLabel(), event.location, event.remindMinutes, new long[0],
+                            ReminderScheduler.KIND_EVENT, rule, sourceKey(ReminderScheduler.KIND_EVENT, event.id, 0)));
+                }
+            }
+            for (int source : event.changes.keySet()) {
+                PersonalEvent moved = EventSeries.occurrence(event, source);
+                if (moved != null) addEvent(entries, usedRequestCodes, moved, after, occurrenceCode(baseCode, source));
             }
         }
         return entries;
     }
 
-    private static void addCourse(List<ReminderScheduler.Entry> out,Set<Integer> used,Course c,CourseDetails details,long now,int code) {
-        long[] triggers=details.triggerTimes(c,now); if(triggers.length==0) return;
-        out.add(new ReminderScheduler.Entry(reserve(code,used),c.name,details.timeLabel(c),c.room,details.leadMinutes(c),triggers));
+    private static void addCourse(List<ReminderScheduler.Entry> out, Set<Integer> used, Course c,
+            CourseDetails details, long after, int code) {
+        long[] triggers = details.triggerTimes(c, after);
+        if (triggers.length == 0) return;
+        out.add(new ReminderScheduler.Entry(reserve(code, used), c.name, details.timeLabel(c), c.room,
+                details.leadMinutes(c), triggers, ReminderScheduler.KIND_COURSE, null,
+                sourceKey(ReminderScheduler.KIND_COURSE, c.id, c.sourceDate)));
     }
-    private static void addEvent(List<ReminderScheduler.Entry> out,Set<Integer> used,PersonalEvent e,long now,int code) {
-        if(!e.hasValidLocalTimes() || e.triggerAtMillis()<=now) return;
-        out.add(new ReminderScheduler.Entry(reserve(code,used),e.title,e.timeLabel(),e.location,e.remindMinutes,
-                new long[]{e.triggerAtMillis()},ReminderScheduler.KIND_EVENT));
+
+    private static void addEvent(List<ReminderScheduler.Entry> out, Set<Integer> used, PersonalEvent e,
+            long after, int code) {
+        long trigger = EventReminderRules.oneShotAfter(e, after);
+        if (trigger <= 0L) return;
+        out.add(new ReminderScheduler.Entry(reserve(code, used), e.title, e.timeLabel(), e.location,
+                e.remindMinutes, new long[]{trigger}, ReminderScheduler.KIND_EVENT, null,
+                sourceKey(ReminderScheduler.KIND_EVENT, e.id, e.sourceDate)));
     }
-    private static int occurrenceCode(int base,int source) { return (31*base+source) & Integer.MAX_VALUE; }
+
+    private static String sourceKey(String kind, long id, int occurrenceSource) {
+        // PendingIntent request codes are only 31 bits; never use one as the source identity.
+        return id == 0L ? null : kind + ':' + id + ':' + occurrenceSource;
+    }
+
+    private static int occurrenceCode(int base, int source) { return (31 * base + source) & Integer.MAX_VALUE; }
 
     private static int reserve(int code, Set<Integer> used) {
+        if (used == null) return code;
         while (used.contains(code)) code = code == Integer.MAX_VALUE ? 1 : code + 1;
         used.add(code);
         return code;

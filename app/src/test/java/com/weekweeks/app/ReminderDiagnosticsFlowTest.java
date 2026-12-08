@@ -41,7 +41,7 @@ public class ReminderDiagnosticsFlowTest {
                 < receiver.indexOf("ReminderScheduler.scheduleNextFromBroadcast(context, intent)"));
         assertTrue(receiver.contains("ReminderDiagnostics.recordPost(context"));
         String scheduler = java("ReminderScheduler");
-        assertTrue(scheduler.contains("generation != current.generation"));
+        assertTrue(scheduler.contains("generation != (entry == null ? current.generation : entry.generation)"));
         assertTrue(scheduler.contains("ReminderDiagnostics.recordReceive(context"));
         assertTrue(scheduler.contains("ReminderDiagnostics.recordSchedule(context"));
         assertTrue(java("ReminderBootReceiver").contains("ReminderDiagnostics.onSystemRestore(context)"));

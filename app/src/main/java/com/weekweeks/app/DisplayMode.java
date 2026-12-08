@@ -19,6 +19,14 @@ enum DisplayMode {
     boolean showsCourses() { return courses; }
     boolean showsEvents() { return events; }
 
+    DisplayMode next() {
+        switch (this) {
+            case TIMETABLE: return AGENDA;
+            case AGENDA: return COMBINED;
+            default: return TIMETABLE;
+        }
+    }
+
     static DisplayMode fromStoredValue(String value) {
         for (DisplayMode mode : values()) if (mode.storedValue.equals(value)) return mode;
         return COMBINED;

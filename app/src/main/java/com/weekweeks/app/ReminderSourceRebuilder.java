@@ -34,10 +34,13 @@ final class ReminderSourceRebuilder {
         StoredTimetableSnapshot snapshot = StoredTimetableSnapshot.load(prefs);
         ReminderPlanBuilder.CourseDetails details = courseDetails(AcademicCalendarStore.startMillis(prefs),
                 AcademicCalendarStore.endMillis(prefs), snapshot.periodTimes);
-        List<ReminderScheduler.Entry> entries = ReminderPlanBuilder.build(snapshot.courses.items,
-                snapshot.events.items, now, details);
-        if (foreground) ReminderScheduler.refreshSchedule(context, entries, snapshot.courses.readable, snapshot.events.readable);
-        else ReminderScheduler.replaceSchedule(context, entries, snapshot.courses.readable, snapshot.events.readable);
+        List<ReminderScheduler.Entry> entries = ReminderPlanBuilder.buildForMatching(snapshot.courses.items,
+                snapshot.events.items, details);
+        if (foreground) {
+            ReminderScheduler.refreshSchedule(context, entries, now, snapshot.courses.readable, snapshot.events.readable);
+        } else {
+            ReminderScheduler.replaceSchedule(context, entries, now, snapshot.courses.readable, snapshot.events.readable);
+        }
     }
 
     /** Fingerprint source data, never the shrinking set of future occurrences or the current instant. */

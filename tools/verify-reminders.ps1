@@ -1,4 +1,4 @@
-﻿# Behavioral regression harness: compile the actual scheduler and both receivers against
+# Behavioral regression harness: compile the actual scheduler and both receivers against
 # deterministic in-memory Android service doubles. Does not test Android IPC or Keystore.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -241,11 +241,14 @@ public class JSONObject {
 package org.json;
 import java.util.*;
 public class JSONArray {
- private final List<Object> data=new ArrayList<>();
- public JSONArray(){} public JSONArray(String s){throw new IllegalArgumentException("legacy codec not modeled");}
+ private static final Map<String,List<Object>> saved=new HashMap<>();
+ private final List<Object> data;
+ public JSONArray(){data=new ArrayList<>();}
+ public JSONArray(String s){if(!saved.containsKey(s))throw new IllegalArgumentException("bad payload");data=new ArrayList<>(saved.get(s));}
  public JSONArray put(Object v){data.add(v);return this;} public int length(){return data.size();}
  public JSONObject optJSONObject(int i){return data.get(i) instanceof JSONObject?(JSONObject)data.get(i):null;}
  public long optLong(int i,long d){return data.get(i) instanceof Number?((Number)data.get(i)).longValue():d;}
+ public String toString(){String key="["+UUID.randomUUID()+"]";saved.put(key,new ArrayList<>(data));return key;}
 }
 '@
 'com/weekweeks/app/SecureStorage.java' = @'
@@ -270,6 +273,16 @@ import android.content.Context;
 /** Test double: the real class only rewrites the locale, which these checks do not exercise. */
 final class AppLanguage { static Context wrap(Context base){return base;} }
 '@
+'com/weekweeks/app/ImportPlanner.java' = @'
+package com.weekweeks.app;
+/** Only the Course model interface; the import pipeline is irrelevant to reminder tests. */
+final class ImportPlanner {
+ interface Item {
+  int importDay();int importStart();int importEnd();String importName();String importWeeks();
+  String importRoom();String importTeacher();void applyImportedLocation(String room,String teacher);
+ }
+}
+'@
 'com/weekweeks/app/ReminderSourceRebuilder.java' = @'
 package com.weekweeks.app;
 /** Compilation bridge for legacy boot/update/grant checks; time-zone rebuilding has device coverage. */
@@ -292,7 +305,9 @@ public class R {
 'com/weekweeks/app/ReminderRegressionTest.java' = @'
 package com.weekweeks.app;
 import android.app.*; import android.content.*; import android.os.Build; import java.util.*;
+import org.json.JSONArray; import org.json.JSONObject;
 public final class ReminderRegressionTest {
+ private static final String PLAN="class_reminder_schedule_encrypted_v1";
  private static int checks;
  private static void check(boolean value,String name){checks++;if(!value)throw new AssertionError(name);}
  private static ReminderScheduler.Entry entry(int code,long... times){return new ReminderScheduler.Entry(code,"Math","08:00","Room",10,times);}
@@ -304,6 +319,145 @@ public final class ReminderRegressionTest {
  private static ReminderScheduler.Entry event(int code,String title,long at){return new ReminderScheduler.Entry(code,title,"10:00","Event room",15,new long[]{at},ReminderScheduler.KIND_EVENT);}
  private static void refresh(Context c,List<ReminderScheduler.Entry> entries,boolean courses,boolean events){
   ReminderScheduler.refreshSchedule(c,entries,courses,events);
+ }
+ private static Course course(long id,String title){Course c=new Course();c.id=id;c.name=title;return c;}
+ private static PersonalEvent eventModel(long id,String title,long at){
+  Calendar time=Calendar.getInstance();time.setTimeInMillis(at);
+  PersonalEvent e=new PersonalEvent();e.id=id;e.title=title;e.year=time.get(Calendar.YEAR);
+  e.month=time.get(Calendar.MONTH)+1;e.day=time.get(Calendar.DAY_OF_MONTH);
+  e.startMinutes=time.get(Calendar.HOUR_OF_DAY)*60+time.get(Calendar.MINUTE);e.remindMinutes=0;return e;
+ }
+ private static ReminderPlanBuilder.CourseDetails details(long... times){
+  return new ReminderPlanBuilder.CourseDetails(){
+   public long[] triggerTimes(Course c,long after){return Arrays.stream(times).filter(t->t>after).toArray();}
+   public String timeLabel(Course c){return "08:00";}
+   public int leadMinutes(Course c){return 10;}
+  };
+ }
+ private static void edit(Context c,List<Course> courses,List<PersonalEvent> events,long now,
+         ReminderPlanBuilder.CourseDetails details,boolean coursesReadable,boolean eventsReadable){
+  ReminderScheduler.updateAfterEdit(c,courses,events,now,details,coursesReadable,eventsReadable);
+ }
+ private static void editChecks(){
+  long now=System.currentTimeMillis(), soon=now+600_000L, later=soon+600_000L;
+  PersonalEvent held=eventModel(301,"Held one-shot",soon), repeat=eventModel(302,"Held recurring",soon);
+  repeat.repeat=EventSeries.DAILY;
+  PersonalEvent changed=eventModel(303,"Original event",soon), deleted=eventModel(304,"Deleted event",soon);
+  PersonalEvent unrelatedFuture=eventModel(305,"Future untouched event",later);
+  long due=held.triggerAtMillis(), editAt=due+1L;
+  Course original=course(7,"Original course"), corrected=course(7,"Corrected course");
+  Course untouched=course(8,"Other course");
+  ReminderPlanBuilder.CourseDetails details=details(due,later);
+  Context c=new Context();c.alarms.allowed=false;
+  List<PersonalEvent> old=List.of(held,repeat,changed,deleted,unrelatedFuture);
+  edit(c,List.of(original,untouched),old,now,details,true,true);
+  int heldCode=ReminderPlanBuilder.eventRequestCode(held), repeatCode=ReminderPlanBuilder.eventRequestCode(repeat);
+  int changedCode=ReminderPlanBuilder.eventRequestCode(changed), deletedCode=ReminderPlanBuilder.eventRequestCode(deleted);
+  int futureCode=ReminderPlanBuilder.eventRequestCode(unrelatedFuture);
+  Intent heldIntent=alarm(c,heldCode),repeatIntent=alarm(c,repeatCode),oldEdited=alarm(c,changedCode),oldDeleted=alarm(c,deletedCode);
+  Intent oldCourse=alarm(c,7),otherCourse=alarm(c,8),futureIntent=alarm(c,futureCode);
+  int before=c.alarms.fallbackCalls;
+  PersonalEvent edited=eventModel(changed.id,"Changed event",due+300_000L);
+  PersonalEvent alreadyPast=eventModel(306,"New past event",soon-60_000L);
+  int pastCode=ReminderPlanBuilder.eventRequestCode(alreadyPast);
+  c.prefs.edit().putString("test_source","after-edit").commit();
+  List<Course> newCourses=List.of(corrected,untouched);List<PersonalEvent> newEvents=List.of(held,repeat,edited,unrelatedFuture,alreadyPast);
+  // The service double leaves due alarms in its queue. Pass an edit cutoff after their fixed time.
+  edit(c,newCourses,newEvents,editAt,details,true,true);
+  check(alarm(c,heldCode)==heldIntent&&alarm(c,repeatCode)==repeatIntent&&alarm(c,8)==otherCourse,
+        "edit preserves due unrelated one-shot, recurring event and course tokens");
+  check(alarm(c,futureCode)==futureIntent&&c.alarms.fallbackCalls==before+2,
+        "edit submits only the changed future course and event");
+  check(!c.alarms.pending.containsKey(deletedCode)&&!c.alarms.pending.containsKey(pastCode),
+        "edit cancels deleted reminders and does not backfill new past reminders");
+  check(alarm(c,7)!=oldCourse&&c.alarms.times.get(7)==later&&alarm(c,changedCode)!=oldEdited,
+        "changed effective rules replace old alarms strictly after the edit");
+  Context cold=new Context(c);
+  refresh(cold,ReminderPlanBuilder.buildForMatching(newCourses,newEvents,details),true,true);
+  check(alarm(c,heldCode)==heldIntent&&alarm(c,repeatCode)==repeatIntent,"saved source receipt survives foreground refresh");
+  before=c.alarms.fallbackCalls;
+  deliver(cold,oldEdited);deliver(cold,oldDeleted);deliver(cold,oldCourse);
+  check(c.notifications.count==0&&c.alarms.fallbackCalls==before,"queued modified/deleted reminders cannot notify or continue");
+  deliver(cold,heldIntent);check(c.notifications.count==1&&c.alarms.fallbackCalls==before,"unrelated delayed one-shot delivers once without a chain");
+  deliver(new Context(cold),heldIntent);check(c.notifications.count==1,"delayed one-shot replay is rejected after reloading its receipt");
+  long next=RepeatAlarm.from(repeat).next(due,0);
+  deliver(cold,repeatIntent);Intent nextIntent=alarm(c,repeatCode);
+  check(c.notifications.count==2&&c.alarms.times.get(repeatCode)==next,"delayed recurring delivery schedules the following occurrence");
+  check(nextIntent.getLongExtra(ReminderScheduler.EXTRA_GENERATION,-1)==repeatIntent.getLongExtra(ReminderScheduler.EXTRA_GENERATION,-2),
+        "continuation uses the retained entry's generation, not the newest batch generation");
+  deliver(cold,repeatIntent);
+  check(c.notifications.count==2&&alarm(c,repeatCode)==nextIntent,"replayed occurrence cannot reset the subsequent chain");
+  c.alarms.simulateSystemCancellation();boot(new Context(cold),Intent.ACTION_BOOT_COMPLETED);
+  check(!c.alarms.pending.containsKey(heldCode)&&c.alarms.times.get(repeatCode)==next,
+        "boot skips consumed one-shots and restores the next recurring occurrence with its own generation");
+  deliver(cold,alarm(c,repeatCode));check(c.notifications.count==3,"restored subsequent recurring alarm can deliver");
+ }
+ private static void collisionAndLockEditChecks(){
+  long now=System.currentTimeMillis(), future=now+600_000L;
+  Course first=course(17L,"Same payload"), collision=course(0x100000010L,"Same payload");
+  ReminderPlanBuilder.CourseDetails details=details(future);
+  check(ReminderPlanBuilder.courseRequestCode(first)==ReminderPlanBuilder.courseRequestCode(collision),"fixture has same 31-bit code for distinct full IDs");
+  Context c=new Context();
+  edit(c,List.of(first,collision),List.of(),now,details,true,true);
+  int base=ReminderPlanBuilder.courseRequestCode(first);
+  Intent removed=alarm(c,base), kept=alarm(c,base+1);
+  // Delete the first colliding source and add a new source with identical reminder contents.
+  Course newcomer=course(0x200000013L,"Same payload");
+  check(ReminderPlanBuilder.courseRequestCode(newcomer)==base,"third source also collides");
+  edit(c,List.of(collision,newcomer),List.of(),now,details,true,true);
+  check(alarm(c,base+1)==kept&&alarm(c,base)!=removed,"stable identity survives request-code reassignment and reserves original token before allocating new one");
+  deliver(c,removed);check(c.notifications.count==0,"deleted colliding source cannot be mistaken for an identical new source");
+  deliver(c,kept);check(c.notifications.count==1,"surviving colliding source keeps its valid old generation");
+
+  c=new Context();PersonalEvent event=eventModel(411,"Locked event",future);
+  long after=event.triggerAtMillis()+1L;
+  details=details(future+600_000L);
+  edit(c,List.of(first),List.of(event),now,details,true,true);
+  int code=ReminderPlanBuilder.eventRequestCode(event);kept=alarm(c,code);removed=alarm(c,base);
+  PersonalEvent untrusted=eventModel(412,"Unreadable partition must be ignored",future+600_000L);
+  Course renamed=course(17,"New accessible course");
+  c.prefs.edit().putString("test_source","locked-edit").commit();
+  edit(c,List.of(renamed),List.of(untrusted),after,details,true,false);
+  check(alarm(c,code)==kept&&alarm(c,base)!=removed&&!c.alarms.pending.containsKey(ReminderPlanBuilder.eventRequestCode(untrusted)),
+        "editing the readable course partition neither replaces nor accepts inputs for locked event data");
+  refresh(new Context(c),ReminderPlanBuilder.buildForMatching(List.of(renamed),List.of(),details),true,false);
+  check(alarm(c,code)==kept,"matching partial foreground refresh preserves the locked event alarm awaiting delivery");
+  deliver(new Context(c),kept);check(c.notifications.count==1,"saved locked event still delivers independently of the source store");
+  String plan=c.prefs.getString(PLAN,null);int calls=c.alarms.exactCalls;
+  c.prefs.failedCommits=1;Intent beforeFailed=alarm(c,base);
+  edit(c,List.of(first),List.of(),after,details,true,false);
+  check(plan.equals(c.prefs.getString(PLAN,null))&&alarm(c,base)==beforeFailed&&c.alarms.exactCalls==calls,
+        "failed differential persistence restores original plan, token and generation");
+  off(c);edit(c,List.of(),List.of(),after,details,true,true);
+  check(plan.equals(c.prefs.getString(PLAN,null))&&c.alarms.exactCalls==calls,"disabled reminders ignore normal plan edits");
+  deliver(c,beforeFailed);check(c.notifications.count==1,"disabled reminders cannot deliver retained entries");
+ }
+ private static JSONObject legacyEntry(int code,String name,long trigger){
+  return new JSONObject().put("requestCode",code).put("name",name).put("time","08:00")
+        .put("leadMinutes",10).put("triggerTimes",new JSONArray().put(trigger));
+ }
+ private static void legacyPlanChecks(){
+  long now=System.currentTimeMillis(), trigger=now+600_000L;
+  Course old=course(21,"Legacy course"), another=course(22,"Unrelated course");
+  ReminderPlanBuilder.CourseDetails details=details(trigger-1_200_000L,trigger);
+  for(boolean array:new boolean[]{true,false}){
+   Context c=new Context();long generation=array?0L:12345L;
+   // The object-graph SecureStorage double is a passthrough; Android's AES/GCM isn't mocked as real crypto.
+   JSONArray rows=new JSONArray().put(legacyEntry(21,old.name,trigger));
+   String plan=array?rows.toString():new JSONObject().put("generation",generation)
+        .put("sourceFingerprint","source-v1").put("entries",rows).toString();
+   c.prefs.edit().putString(PLAN,plan).commit();
+   boot(c,Intent.ACTION_BOOT_COMPLETED);Intent pending=alarm(c,21);
+   check(pending.getLongExtra(ReminderScheduler.EXTRA_GENERATION,-1)==generation,"legacy entry inherits its old plan generation");
+   if(!array){
+    refresh(new Context(c),ReminderPlanBuilder.buildForMatching(List.of(old),List.of(),details),true,true);
+    check(alarm(c,21)==pending,"safe legacy source annotation does not cancel or resubmit the alarm");
+    c.prefs.edit().putString("test_source","legacy-with-unrelated-edit").commit();
+    edit(c,List.of(old,another),List.of(),trigger+1L,details,true,true);
+    check(alarm(c,21)==pending&&!c.alarms.pending.containsKey(22),"annotated legacy alarm survives later edits without backfilling a new past course");
+   }
+   deliver(new Context(c),pending);check(c.notifications.count==1,"legacy plan alarm is accepted after boot and storage reload");
+  }
  }
  private static void foregroundRefreshChecks(){
   long due=System.currentTimeMillis()+10_000L;
@@ -558,6 +712,11 @@ public final class ReminderRegressionTest {
   forceStopRefreshChecks();
   partialRebuildChecks();
   failedReplacementChecks();
+  TimeZone savedZone=TimeZone.getDefault();
+  try{
+   TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+   editChecks();collisionAndLockEditChecks();legacyPlanChecks();
+  }finally{TimeZone.setDefault(savedZone);}
    System.out.println("ReminderRegressionTest: "+checks+" behavioral checks passed (actual scheduler + receivers; Android service doubles).");
  }
 }
@@ -577,7 +736,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 foreach ($entry in $sources.GetEnumerator()) {
     [System.IO.File]::WriteAllText((Join-Path $out $entry.Key), $entry.Value, $utf8)
 }
-$production = @('TimetableRules.java','ReminderScheduler.java','ClassReminderReceiver.java','ReminderBootReceiver.java','ReminderDiagnostics.java','ReminderDiagnosticRules.java','PersonalEvent.java','EventSeries.java','ScheduleDay.java','RepeatAlarm.java','ReminderTiming.java','UiLang.java','SafePreferences.java','PreferenceTransaction.java') |
+$production = @('TimetableRules.java','ReminderScheduler.java','ReminderPlanBuilder.java','ClassReminderReceiver.java','ReminderBootReceiver.java','ReminderDiagnostics.java','ReminderDiagnosticRules.java','PersonalEvent.java','EventSeries.java','EventReminderRules.java','ScheduleDay.java','RepeatAlarm.java','ReminderTiming.java','UiLang.java','SafePreferences.java','PreferenceTransaction.java','Course.java','CourseColorRules.java','CoursePalette.java','LessonSchedule.java','AgendaDates.java') |
     ForEach-Object { Join-Path $root ('app\src\main\java\com\weekweeks\app\' + $_) }
 & $javac -encoding UTF-8 --release 17 -d $out @generated @production
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

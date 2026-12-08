@@ -15,8 +15,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 
@@ -47,26 +49,45 @@ final class ReminderScheduler {
     /** A locked data store is unknown, not empty: retain its last readable reminder plan. */
     static void replaceSchedule(Context context, List<Entry> entries,
             boolean coursesReadable, boolean eventsReadable) {
-        replaceSchedule(context, entries, coursesReadable, eventsReadable,
+        replaceSchedule(context, entries, System.currentTimeMillis(), coursesReadable, eventsReadable);
+    }
+
+    static void replaceSchedule(Context context, List<Entry> entries, long now,
+            boolean coursesReadable, boolean eventsReadable) {
+        replaceSchedule(context, entries, now, coursesReadable, eventsReadable,
                 ReminderSourceRebuilder.sourceFingerprint(context), loadSchedule(context));
     }
 
-    /** A foreground refresh must not revoke an unchanged alarm awaiting delayed delivery. */
+    /** Normal persisted edit: leave unchanged system alarms alone, especially those already due. */
+    static void updateAfterEdit(Context context, List<Course> courses, List<PersonalEvent> events,
+            long now, ReminderPlanBuilder.CourseDetails details, boolean coursesReadable, boolean eventsReadable) {
+        if (!notificationsEnabled(context) || (!coursesReadable && !eventsReadable)) return;
+        updateSchedule(context, ReminderPlanBuilder.buildForMatching(courses, events, details), now,
+                coursesReadable, eventsReadable, ReminderSourceRebuilder.sourceFingerprint(context), loadSchedule(context));
+    }
+
     static void refreshSchedule(Context context, List<Entry> entries,
+            boolean coursesReadable, boolean eventsReadable) {
+        refreshSchedule(context, entries, System.currentTimeMillis(), coursesReadable, eventsReadable);
+    }
+
+    /** A foreground refresh must not revoke an unchanged alarm awaiting delayed delivery. */
+    static void refreshSchedule(Context context, List<Entry> entries, long now,
             boolean coursesReadable, boolean eventsReadable) {
         if (!notificationsEnabled(context)) return;
         String fingerprint = ReminderSourceRebuilder.sourceFingerprint(context);
         ScheduleData previous = loadSchedule(context);
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (coursesReadable && eventsReadable && fingerprint != null
-                && fingerprint.equals(previous.sourceFingerprint) && previous.generation > 0
+        if (fingerprint != null && fingerprint.equals(previous.sourceFingerprint) && previous.generation > 0
+                && previous.readableSources == readableMask(coursesReadable, eventsReadable)
                 && prefs.getLong(SUBMITTED_GENERATION_KEY, Long.MIN_VALUE) == previous.generation
                 && prefs.getBoolean(LAST_SUBMISSION_OK_KEY, false)
                 && prefs.getBoolean(SUBMITTED_EXACT_KEY, false) == canScheduleExactAlarms(context)
                 && systemScheduleRetained(context, previous, prefs.getLong(SUBMITTED_AT_KEY, 0L))) {
+            if (coursesReadable && eventsReadable) annotateLegacyEntries(context, previous, entries);
             return;
         }
-        replaceSchedule(context, entries, coursesReadable, eventsReadable, fingerprint, previous);
+        replaceSchedule(context, entries, now, coursesReadable, eventsReadable, fingerprint, previous);
     }
 
     /** Stored receipts survive force-stop even though the system removes the app's alarms. */
@@ -76,10 +97,7 @@ final class ReminderScheduler {
             long now = System.currentTimeMillis();
             for (Entry entry : schedule.entries) {
                 if (entry.nextAfter(now) <= 0L) continue;
-                PendingIntent pending = PendingIntent.getBroadcast(context, entry.requestCode,
-                        new Intent(context, ClassReminderReceiver.class),
-                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-                if (pending == null) return false;
+                if (findPendingAlarm(context, entry) == null) return false;
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 // Android R+ can retain PendingIntent records after removing their alarms.
@@ -100,50 +118,176 @@ final class ReminderScheduler {
         }
     }
 
-    private static void replaceSchedule(Context context, List<Entry> entries,
-            boolean coursesReadable, boolean eventsReadable, String fingerprint, ScheduleData previous) {
-        if (!coursesReadable && !eventsReadable) return;
+    private static boolean canPublish(Context context, ScheduleData previous,
+            boolean coursesReadable, boolean eventsReadable) {
+        if (!coursesReadable && !eventsReadable) return false;
         if ((!coursesReadable || !eventsReadable) && previous.generation == Long.MIN_VALUE) {
-            // A partial rebuild cannot safely replace an unreadable mixed schedule.
+            // A partial update cannot safely replace an unreadable mixed plan.
             recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
-            return;
+            return false;
         }
+        return true;
+    }
+
+    private static void replaceSchedule(Context context, List<Entry> entries, long now,
+            boolean coursesReadable, boolean eventsReadable, String fingerprint, ScheduleData previous) {
+        if (!canPublish(context, previous, coursesReadable, eventsReadable)) return;
+        long generation = nextGeneration(previous.generation);
         List<Entry> combined = new ArrayList<>();
         Set<Integer> usedCodes = new HashSet<>();
         for (Entry entry : previous.entries) {
             if (!readable(entry, coursesReadable, eventsReadable)) {
-                combined.add(entry);
+                combined.add(entry.assigned(entry.requestCode, generation));
                 usedCodes.add(entry.requestCode);
             }
         }
-        for (Entry entry : entries) {
-            if (!readable(entry, coursesReadable, eventsReadable)) continue;
-            int requestCode = entry.requestCode;
-            while (usedCodes.contains(requestCode)) {
-                requestCode = requestCode == Integer.MAX_VALUE ? 1 : requestCode + 1;
-            }
-            usedCodes.add(requestCode);
-            combined.add(requestCode == entry.requestCode ? entry : new Entry(requestCode,
-                    entry.name, entry.time, entry.room, entry.leadMinutes, entry.triggerTimes, entry.kind, entry.repeatAlarm));
-        }
-        long generation = nextGeneration(previous.generation);
-        ScheduleData replacement = new ScheduleData(generation, combined,
-                coursesReadable && eventsReadable ? fingerprint : null);
-        if (!saveSchedule(context, replacement)) {
-            recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
-            return;
-        }
-        cancelEntries(context, previous.entries);
+        addFutureEntries(entries, combined, usedCodes, now, generation, coursesReadable, eventsReadable);
+        ScheduleData replacement = new ScheduleData(generation, combined, fingerprint,
+                readableMask(coursesReadable, eventsReadable));
+        if (!publish(context, replacement, previous.entries)) return;
         ReminderDiagnosticRules.Code result = ReminderDiagnosticRules.Code.NO_FUTURE;
         for (Entry entry : combined) {
             result = ReminderDiagnosticRules.mergeSchedule(result,
-                    scheduleFirstFuture(context, entry, System.currentTimeMillis(), generation));
+                    scheduleFirstFuture(context, entry, Math.max(now, System.currentTimeMillis())));
         }
         recordFullSubmission(context, replacement, result);
     }
 
+    private static void updateSchedule(Context context, List<Entry> entries, long now,
+            boolean coursesReadable, boolean eventsReadable, String fingerprint, ScheduleData previous) {
+        if (!canPublish(context, previous, coursesReadable, eventsReadable)) return;
+        Map<String, Entry> oldBySource = uniqueSources(previous.entries);
+        Map<String, Entry> newBySource = uniqueSources(entries);
+        List<Entry> retained = new ArrayList<>(), canceled = new ArrayList<>(), added = new ArrayList<>();
+        Set<Entry> matched = new HashSet<>();
+        Set<Integer> usedCodes = new HashSet<>();
+        for (Entry old : previous.entries) {
+            Entry candidate = newBySource.get(old.sourceKey);
+            if (!readable(old, coursesReadable, eventsReadable)
+                    || (candidate != null && oldBySource.get(old.sourceKey) == old && old.sameRule(candidate))) {
+                retained.add(old);
+                usedCodes.add(old.requestCode);
+                if (candidate != null) matched.add(candidate);
+            } else {
+                canceled.add(old);
+            }
+        }
+        List<Entry> unmatched = new ArrayList<>();
+        for (Entry entry : entries) if (!matched.contains(entry)) unmatched.add(entry);
+        long generation = nextGeneration(previous.generation);
+        addFutureEntries(unmatched, added, usedCodes, now, generation, coursesReadable, eventsReadable);
+        List<Entry> combined = new ArrayList<>(retained);
+        combined.addAll(added);
+        ScheduleData replacement = new ScheduleData(generation, combined, fingerprint,
+                readableMask(coursesReadable, eventsReadable));
+        if (!publish(context, replacement, canceled)) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long submittedAt = System.currentTimeMillis();
+        ReminderDiagnosticRules.Code result = ReminderDiagnosticRules.Code.NO_FUTURE;
+        for (Entry entry : retained) {
+            long after = Math.max(now, System.currentTimeMillis());
+            if (entry.nextAfter(after) <= 0L) continue;
+            try {
+                if (findPendingAlarm(context, entry) != null) {
+                    // A token with a future rule might still be waiting to deliver its previous
+                    // occurrence. Do not re-arm or update its extras. A new batch receipt must
+                    // not hide a force-stop that happened since the retained alarm was set.
+                    submittedAt = Math.min(submittedAt, prefs.getLong(SUBMITTED_AT_KEY, 0L));
+                    result = ReminderDiagnosticRules.mergeSchedule(result,
+                            prefs.getBoolean(SUBMITTED_EXACT_KEY, false) ? ReminderDiagnosticRules.Code.SCHEDULE_EXACT
+                                    : ReminderDiagnosticRules.Code.SCHEDULE_INEXACT);
+                    continue;
+                }
+            } catch (RuntimeException unavailable) {
+                result = ReminderDiagnosticRules.mergeSchedule(result, ReminderDiagnosticRules.Code.SCHEDULE_ERROR);
+                continue;
+            }
+            // The platform lost this token. Recover only its future occurrence, never a past one.
+            result = ReminderDiagnosticRules.mergeSchedule(result, scheduleFirstFuture(context, entry, after));
+        }
+        for (Entry entry : added) {
+            result = ReminderDiagnosticRules.mergeSchedule(result,
+                    scheduleFirstFuture(context, entry, Math.max(now, System.currentTimeMillis())));
+        }
+        recordFullSubmission(context, replacement, result, submittedAt);
+    }
+
+    private static Map<String, Entry> uniqueSources(List<Entry> entries) {
+        Map<String, Entry> result = new HashMap<>();
+        for (Entry entry : entries) if (entry.sourceKey != null) {
+            // Ambiguous IDs fail closed; never retain or adopt a token for the wrong source.
+            result.put(entry.sourceKey, result.containsKey(entry.sourceKey) ? null : entry);
+        }
+        return result;
+    }
+
+    private static void addFutureEntries(List<Entry> entries, List<Entry> destination, Set<Integer> usedCodes,
+            long now, long generation, boolean coursesReadable, boolean eventsReadable) {
+        for (Entry entry : entries) {
+            if (!readable(entry, coursesReadable, eventsReadable) || entry.nextAfter(now) <= 0L) continue;
+            int requestCode = entry.requestCode;
+            while (!usedCodes.add(requestCode)) requestCode = requestCode == Integer.MAX_VALUE ? 1 : requestCode + 1;
+            destination.add(entry.assigned(requestCode, generation));
+        }
+    }
+
+    private static boolean publish(Context context, ScheduleData replacement, List<Entry> canceled) {
+        // A failed commit must leave the old generations AND system alarms intact.
+        if (!saveSchedule(context, replacement)) {
+            recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
+            return false;
+        }
+        cancelEntries(context, canceled);
+        return true;
+    }
+
+    /** Before any edit, identical source bytes can safely identify unambiguous pre-upgrade alarms. */
+    private static void annotateLegacyEntries(Context context, ScheduleData previous, List<Entry> candidates) {
+        List<Entry> oldEntries = previous.entries;
+        Map<String, Entry> bySource = uniqueSources(candidates);
+        Map<Entry, Entry> matches = new HashMap<>();
+        Set<String> seen = new HashSet<>(), ambiguous = new HashSet<>();
+        for (Entry old : oldEntries) {
+            if (old.sourceKey != null) seen.add(old.sourceKey);
+        }
+        for (Entry old : oldEntries) {
+            if (old.sourceKey != null) continue;
+            Entry only = null;
+            for (Entry candidate : bySource.values()) {
+                if (candidate == null || !old.matchesLegacyRule(candidate)) continue;
+                if (only != null) { only = null; break; }
+                only = candidate;
+            }
+            if (only != null) {
+                matches.put(old, only);
+                if (!seen.add(only.sourceKey)) ambiguous.add(only.sourceKey);
+            }
+        }
+        List<Entry> annotated = new ArrayList<>();
+        boolean changed = false;
+        for (Entry old : oldEntries) {
+            Entry match = matches.get(old);
+            if (match != null && !ambiguous.contains(match.sourceKey)) {
+                annotated.add(match.assigned(old.requestCode, old.generation).delivered(old.lastDeliveredAt));
+                changed = true;
+            } else {
+                annotated.add(old);
+            }
+        }
+        if (changed && !saveSchedule(context, new ScheduleData(previous.generation, annotated,
+                previous.sourceFingerprint, previous.readableSources))) {
+            // The old plan is still valid and the alarm receipt remains valid; retry metadata only.
+            ReminderDiagnostics.recordSchedule(context, ReminderDiagnosticRules.Code.STORE_FAILED);
+        }
+    }
+
     private static boolean readable(Entry entry, boolean coursesReadable, boolean eventsReadable) {
         return KIND_EVENT.equals(entry.kind) ? eventsReadable : coursesReadable;
+    }
+
+    private static int readableMask(boolean coursesReadable, boolean eventsReadable) {
+        return (coursesReadable ? 1 : 0) | (eventsReadable ? 2 : 0);
     }
 
     static boolean notificationsEnabled(Context context) {
@@ -164,8 +308,7 @@ final class ReminderScheduler {
         long now = System.currentTimeMillis();
         ReminderDiagnosticRules.Code result = ReminderDiagnosticRules.Code.NO_FUTURE;
         for (Entry entry : schedule.entries) {
-            result = ReminderDiagnosticRules.mergeSchedule(result,
-                    scheduleFirstFuture(context, entry, now, schedule.generation));
+            result = ReminderDiagnosticRules.mergeSchedule(result, scheduleFirstFuture(context, entry, now));
         }
         recordFullSubmission(context, schedule, result);
     }
@@ -189,25 +332,34 @@ final class ReminderScheduler {
             ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.STORE_FAILED);
             return false;
         }
-        if (generation == Long.MIN_VALUE || generation != current.generation) {
+        Entry entry = current.entryForRequestCode(requestCode);
+        if (generation == Long.MIN_VALUE || generation != (entry == null ? current.generation : entry.generation)) {
             ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_STALE);
             return false;
         }
-        Entry entry = current.entryForRequestCode(requestCode);
         if (entry == null) {
             ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_UNKNOWN_ENTRY);
             return false;
         }
-        ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_ACCEPTED);
         long deliveredAt = deliveredIntent.getLongExtra(EXTRA_TRIGGER_AT, 0L);
-        ReminderDiagnosticRules.Code submitted = scheduleFirstFuture(
-                context,
-                entry,
-                Math.max(System.currentTimeMillis(), deliveredAt),
-                current.generation
-        );
-        // One successful continuation cannot certify the rest of a previously failed batch.
-        if (ReminderDiagnosticRules.scheduleSucceeded(submitted)) {
+        if (deliveredAt <= entry.lastDeliveredAt) {
+            ReminderDiagnostics.recordReceive(context, deliveredAt > 0L ? ReminderDiagnosticRules.Code.RECEIVE_STALE
+                    : ReminderDiagnosticRules.Code.RECEIVE_INVALID);
+            return false;
+        }
+        if (entry.nextAfter(deliveredAt - 1) != deliveredAt) {
+            ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_INVALID);
+            return false;
+        }
+        boolean deliveryRecorded = saveSchedule(context, current.delivered(entry, deliveredAt));
+        ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_ACCEPTED);
+        ReminderDiagnosticRules.Code submitted = scheduleFirstFuture(context, entry,
+                Math.max(System.currentTimeMillis(), deliveredAt));
+        // Do not drop a valid current reminder if receipt persistence fails, or let a successful
+        // continuation hide a failed receipt or another entry's failed alarm submission.
+        if (!deliveryRecorded) {
+            recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
+        } else if (ReminderDiagnosticRules.scheduleSucceeded(submitted)) {
             ReminderDiagnostics.recordSchedule(context, submitted);
         } else {
             recordSubmissionResult(context, submitted);
@@ -268,41 +420,35 @@ final class ReminderScheduler {
         return Math.max(candidate, previousGeneration + 1L);
     }
 
+    private static PendingIntent findPendingAlarm(Context context, Entry entry) {
+        return PendingIntent.getBroadcast(context, entry.requestCode, new Intent(context, ClassReminderReceiver.class),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static void cancelEntries(Context context, List<Entry> entries) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager != null) {
-            for (Entry entry : entries) {
-                PendingIntent pendingIntent = PendingIntent.getBroadcast(
-                        context,
-                        entry.requestCode,
-                        new Intent(context, ClassReminderReceiver.class),
-                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
-                );
-                if (pendingIntent != null) {
-                    alarmManager.cancel(pendingIntent);
-                    pendingIntent.cancel();
-                }
+        for (Entry entry : entries) {
+            PendingIntent pendingIntent = findPendingAlarm(context, entry);
+            if (pendingIntent != null) {
+                if (alarmManager != null) alarmManager.cancel(pendingIntent);
+                pendingIntent.cancel();
             }
         }
     }
 
-    private static ReminderDiagnosticRules.Code scheduleFirstFuture(
-            Context context,
-            Entry entry,
-            long afterMillis,
-            long generation
-    ) {
+    private static ReminderDiagnosticRules.Code scheduleFirstFuture(Context context, Entry entry, long afterMillis) {
         long triggerAt = entry.nextAfter(afterMillis);
         if (triggerAt <= 0L) return ReminderDiagnosticRules.Code.NO_FUTURE;
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return ReminderDiagnosticRules.Code.ALARM_UNAVAILABLE;
+        PendingIntent pendingIntent = null;
         try {
-            Intent intent = entry.toIntent(context, generation);
+            Intent intent = entry.toIntent(context);
             intent.putExtra(EXTRA_TRIGGER_AT, triggerAt);
             long startAt = ReminderTiming.startAt(triggerAt, entry.leadMinutes);
             intent.putExtra(ClassReminderReceiver.EXTRA_START_AT, startAt);
             intent.putExtra(ClassReminderReceiver.EXTRA_END_AT, ReminderTiming.endAt(startAt, entry.time));
-            PendingIntent pendingIntent = PendingIntent.getBroadcast(context, entry.requestCode, intent,
+            pendingIntent = PendingIntent.getBroadcast(context, entry.requestCode, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             if (canScheduleExactAlarms(context)) {
                 try {
@@ -317,9 +463,19 @@ final class ReminderScheduler {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
             return ReminderDiagnosticRules.Code.SCHEDULE_INEXACT;
         } catch (SecurityException denied) {
+            discardFailedSubmission(alarmManager, pendingIntent);
             return ReminderDiagnosticRules.Code.SCHEDULE_SECURITY_ERROR;
         } catch (RuntimeException failed) {
+            discardFailedSubmission(alarmManager, pendingIntent);
             return ReminderDiagnosticRules.Code.SCHEDULE_ERROR;
+        }
+    }
+
+    private static void discardFailedSubmission(AlarmManager manager, PendingIntent pending) {
+        if (pending != null) {
+            // A token created before set() failed is not evidence that an alarm is pending.
+            try { manager.cancel(pending); } catch (RuntimeException unavailable) { /* best effort */ }
+            try { pending.cancel(); } catch (RuntimeException unavailable) { /* best effort */ }
         }
     }
 
@@ -345,6 +501,11 @@ final class ReminderScheduler {
     /** Persist the receipt only after every alarm in this generation was submitted successfully. */
     private static void recordFullSubmission(Context context, ScheduleData schedule,
             ReminderDiagnosticRules.Code result) {
+        recordFullSubmission(context, schedule, result, System.currentTimeMillis());
+    }
+
+    private static void recordFullSubmission(Context context, ScheduleData schedule,
+            ReminderDiagnosticRules.Code result, long submittedAt) {
         recordSubmissionResult(context, result);
         if (schedule.sourceFingerprint == null || !ReminderDiagnosticRules.scheduleSucceeded(result)) return;
         // A security race may have fallen back to inexact even while the capability query says true.
@@ -353,7 +514,7 @@ final class ReminderScheduler {
                 && canScheduleExactAlarms(context);
         if (!SafePreferences.commit(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
                 new PreferenceTransaction().put(SUBMITTED_GENERATION_KEY, schedule.generation)
-                        .put(SUBMITTED_EXACT_KEY, exact).put(SUBMITTED_AT_KEY, System.currentTimeMillis()))) {
+                        .put(SUBMITTED_EXACT_KEY, exact).put(SUBMITTED_AT_KEY, submittedAt))) {
             recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
         }
     }
@@ -362,11 +523,12 @@ final class ReminderScheduler {
         try {
             JSONArray array = new JSONArray();
             for (Entry entry : schedule.entries) {
-                array.put(entry.toJson());
+                array.put(entry.toJson(schedule.generation));
             }
             JSONObject payload = new JSONObject();
             payload.put("generation", schedule.generation);
             if (schedule.sourceFingerprint != null) payload.put("sourceFingerprint", schedule.sourceFingerprint);
+            payload.put("readableSources", schedule.readableSources);
             payload.put("entries", array);
             String encrypted = STORAGE.encrypt(payload.toString());
             // A failed SharedPreferences commit still changes its in-memory cache.
@@ -390,6 +552,7 @@ final class ReminderScheduler {
             String decoded = STORAGE.decrypt(encrypted);
             long generation = 0L;
             String fingerprint = null;
+            int readableSources = 0;
             JSONArray array;
             if (decoded.trim().startsWith("[")) {
                 array = new JSONArray(decoded);
@@ -397,18 +560,20 @@ final class ReminderScheduler {
                 JSONObject payload = new JSONObject(decoded);
                 generation = payload.optLong("generation", 0L);
                 fingerprint = payload.optString("sourceFingerprint", null);
+                // Previous versions only stored a fingerprint for fully readable sources.
+                readableSources = payload.optInt("readableSources", fingerprint == null ? 0 : 3);
                 array = payload.optJSONArray("entries");
                 if (array == null) {
                     return new ScheduleData(generation, entries);
                 }
             }
             for (int i = 0; i < array.length(); i++) {
-                Entry entry = Entry.fromJson(array.optJSONObject(i));
+                Entry entry = Entry.fromJson(array.optJSONObject(i), generation);
                 if (entry != null) {
                     entries.add(entry);
                 }
             }
-            return new ScheduleData(generation, entries, fingerprint);
+            return new ScheduleData(generation, entries, fingerprint, readableSources);
         } catch (Exception ignored) {
             // Keep the encrypted payload intact. Opening the app can rebuild it from course data.
         }
@@ -425,18 +590,27 @@ final class ReminderScheduler {
         final long[] triggerTimes;
         /** {@link #KIND_COURSE} or {@link #KIND_EVENT}; selects the notification wording. */
         final String kind;
+        final RepeatAlarm repeatAlarm;
+        final String sourceKey; // null for plans written before source identities were stored
+        final long generation; // an unchanged entry can outlive multiple plan revisions
+        final long lastDeliveredAt; // only occurrences after this instant may deliver again
 
         Entry(int requestCode, String name, String time, String room, int leadMinutes, long[] triggerTimes) {
             this(requestCode, name, time, room, leadMinutes, triggerTimes, KIND_COURSE);
         }
 
         Entry(int requestCode, String name, String time, String room, int leadMinutes, long[] triggerTimes, String kind) {
-            this(requestCode,name,time,room,leadMinutes,triggerTimes,kind,null);
+            this(requestCode, name, time, room, leadMinutes, triggerTimes, kind, null, null);
         }
-        final RepeatAlarm repeatAlarm;
-        long nextAfter(long after) { return repeatAlarm==null ? TimetableRules.nextTriggerAfter(triggerTimes,after) : repeatAlarm.next(after,leadMinutes); }
-        Entry(int requestCode,String name,String time,String room,int leadMinutes,long[] triggerTimes,String kind,RepeatAlarm repeatAlarm) {
-            this.repeatAlarm=repeatAlarm;
+
+        Entry(int requestCode, String name, String time, String room, int leadMinutes, long[] triggerTimes,
+                String kind, RepeatAlarm repeatAlarm, String sourceKey) {
+            this(requestCode, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, Long.MIN_VALUE, 0L);
+        }
+
+        private Entry(int requestCode, String name, String time, String room, int leadMinutes, long[] triggerTimes,
+                String kind, RepeatAlarm repeatAlarm, String sourceKey, long generation, long lastDeliveredAt) {
+            this.repeatAlarm = repeatAlarm;
             this.kind = KIND_EVENT.equals(kind) ? KIND_EVENT : KIND_COURSE;
             this.requestCode = requestCode;
             this.name = name == null ? "" : name;
@@ -445,9 +619,49 @@ final class ReminderScheduler {
             this.leadMinutes = leadMinutes;
             this.triggerTimes = triggerTimes == null ? new long[0] : triggerTimes.clone();
             Arrays.sort(this.triggerTimes);
+            this.sourceKey = sourceKey;
+            this.generation = generation;
+            this.lastDeliveredAt = lastDeliveredAt;
         }
 
-        Intent toIntent(Context context, long generation) {
+        Entry assigned(int code, long generation) {
+            return new Entry(code, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, generation, 0L);
+        }
+
+        Entry delivered(long at) {
+            return new Entry(requestCode, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, generation, at);
+        }
+
+        long nextAfter(long after) {
+            long cutoff = Math.max(after, lastDeliveredAt);
+            return repeatAlarm == null ? TimetableRules.nextTriggerAfter(triggerTimes, cutoff)
+                    : repeatAlarm.next(cutoff, leadMinutes);
+        }
+
+        boolean sameRule(Entry other) {
+            return samePayloadAndRepeat(other) && Arrays.equals(triggerTimes, other.triggerTimes);
+        }
+
+        boolean matchesLegacyRule(Entry full) {
+            if (!samePayloadAndRepeat(full)) return false;
+            if (repeatAlarm != null) return Arrays.equals(triggerTimes, full.triggerTimes);
+            // Old plans kept only the suffix of triggers after publication time.
+            int offset = full.triggerTimes.length - triggerTimes.length;
+            if (triggerTimes.length == 0 || offset < 0) return false;
+            for (int i = 0; i < triggerTimes.length; i++) if (triggerTimes[i] != full.triggerTimes[offset + i]) return false;
+            return true;
+        }
+
+        private boolean samePayloadAndRepeat(Entry other) {
+            if (!kind.equals(other.kind) || !name.equals(other.name) || !time.equals(other.time)
+                    || !room.equals(other.room) || leadMinutes != other.leadMinutes) return false;
+            RepeatAlarm a = repeatAlarm, b = other.repeatAlarm;
+            if (a == null || b == null) return a == b;
+            return a.start == b.start && a.until == b.until && a.mask == b.mask && a.minute == b.minute
+                    && a.endMinute == b.endMinute && a.excluded.equals(b.excluded);
+        }
+
+        Intent toIntent(Context context) {
             Intent intent = new Intent(context, ClassReminderReceiver.class);
             intent.putExtra(ClassReminderReceiver.EXTRA_COURSE_NAME, name);
             intent.putExtra(ClassReminderReceiver.EXTRA_COURSE_TIME, time);
@@ -459,7 +673,7 @@ final class ReminderScheduler {
             return intent;
         }
 
-        JSONObject toJson() throws Exception {
+        JSONObject toJson(long planGeneration) throws Exception {
             JSONObject object = new JSONObject();
             object.put("requestCode", requestCode);
             object.put("name", name);
@@ -467,6 +681,9 @@ final class ReminderScheduler {
             object.put("room", room);
             object.put("leadMinutes", leadMinutes);
             object.put("kind", kind);
+            if (sourceKey != null) object.put("sourceKey", sourceKey);
+            if (generation != planGeneration) object.put("generation", generation);
+            if (lastDeliveredAt > 0L) object.put("lastDeliveredAt", lastDeliveredAt);
             JSONArray times = new JSONArray();
             for (long triggerTime : triggerTimes) {
                 times.put(triggerTime);
@@ -476,7 +693,7 @@ final class ReminderScheduler {
             return object;
         }
 
-        static Entry fromJson(JSONObject object) {
+        static Entry fromJson(JSONObject object, long planGeneration) {
             if (object == null) {
                 return null;
             }
@@ -495,7 +712,9 @@ final class ReminderScheduler {
                     object.optString("room", ""),
                     object.optInt("leadMinutes", 30),
                     triggerTimes,
-                    object.optString("kind", KIND_COURSE), RepeatAlarm.decode(object.optJSONObject("repeatAlarm"))
+                    object.optString("kind", KIND_COURSE), RepeatAlarm.decode(object.optJSONObject("repeatAlarm")),
+                    object.optString("sourceKey", null), object.optLong("generation", planGeneration),
+                    object.optLong("lastDeliveredAt", 0L)
             );
         }
 
@@ -530,15 +749,23 @@ final class ReminderScheduler {
         final long generation;
         final List<Entry> entries;
         final String sourceFingerprint;
+        final int readableSources;
 
         ScheduleData(long generation, List<Entry> entries) {
-            this(generation, entries, null);
+            this(generation, entries, null, 0);
         }
 
-        ScheduleData(long generation, List<Entry> entries, String sourceFingerprint) {
+        ScheduleData(long generation, List<Entry> entries, String sourceFingerprint, int readableSources) {
             this.generation = generation;
             this.entries = new ArrayList<>(entries);
             this.sourceFingerprint = sourceFingerprint;
+            this.readableSources = readableSources;
+        }
+
+        ScheduleData delivered(Entry entry, long at) {
+            List<Entry> updated = new ArrayList<>(entries);
+            updated.set(updated.indexOf(entry), entry.delivered(at));
+            return new ScheduleData(generation, updated, sourceFingerprint, readableSources);
         }
 
         Entry entryForRequestCode(int requestCode) {

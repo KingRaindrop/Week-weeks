@@ -117,13 +117,15 @@
 
 正式應用程式套件名稱為 `com.weekweeks.app`。開發版與正式版均使用同一套最新介面，不再區分「原版／清新版」；內部 `pastel` 建置僅為相容性測試入口，不是另一個產品版本。不同套件名稱的資料不會自動移轉，更名前的舊應用程式也不會被自動解除安裝。
 
-目前原始碼版本為 **1.2.9**（`versionCode 12`）。
+目前原始碼版本為 **1.2.10**（`versionCode 13`）。
 
-下載：[Week weeks 1.2.9 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.9/week-weeks-1.2.9.apk) · [GitHub Release 頁面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.9)。也可以依照下列方式自行建置。
+下載：[Week weeks 1.2.10 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.10/week-weeks-1.2.10.apk) · [GitHub Release 頁面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.10)。也可以依照下列方式自行建置。
 
 官方 APK 不包含本機 OPPO Sans 字型檔；該字型無法使用時會採用系統字型。
 
 ## 本輪更新與驗證
+
+v1.2.10 可點按左上角標題，在「課程表 → 日程表 → 課日程表」之間直接循環。匯入預覽會列出實際新增、更新和略過的課程，過長的貼上內容不會覆蓋原有草稿。本次也修正重複行程提醒與學期起訖日的課程衝突判斷。Debug 和 Release 各通過 **429 項單元測試**；MuMu 在週視圖和列表驗證了實際點按及重新啟動後保留模式。
 
 v1.2.9 新增單次調課與停課、重複行程，以及課程與行程衝突提示。XLSX、CSV、TSV、TXT 和貼上文字可直接辨識含星期表頭與節次欄的週課表；文字型 PDF 改善了繁體、全形數字和教室欄位相容性。Debug 與 Release 各通過 **416 項單元測試**，Release Lint 為 **0 錯誤、7 項既有警告**；MuMu 已驗證調課、重複行程、提醒復原與匯入預覽。
 

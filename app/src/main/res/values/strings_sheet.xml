@@ -121,6 +121,8 @@
     <string name="sheet_error_custom_invalid">请输入有效的提前提醒分钟数</string>
     <string name="sheet_reminder_passed_title">提醒时间已过</string>
     <string name="sheet_reminder_passed_message">所选提醒时刻已经过去，不会补发提醒。你可以返回修改时间，或将这条日程设为“不提醒”后保存。</string>
+    <string name="sheet_no_future_repeat_reminder_title">没有可安排的提醒</string>
+    <string name="sheet_no_future_repeat_reminder_message">这个重复日程没有尚未到点的提醒。你可以返回调整时间、截止日期或提前量，也可以不设提醒并保存。</string>
     <string name="sheet_save_without_reminder">无提醒保存</string>
     <string name="sheet_go_back_edit">返回修改</string>
     <string name="sheet_error_start_empty">请填写开始时间，例如 10:00</string>

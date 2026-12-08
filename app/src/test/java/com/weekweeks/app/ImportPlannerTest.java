@@ -23,6 +23,11 @@ public class ImportPlannerTest {
         public String importRoom() { return room; }
         public String importTeacher() { return teacher; }
         public void applyImportedLocation(String r, String t) { room = r; teacher = t; }
+        C copy() {
+            C copy = new C(day, start, end, name, weeks, room, teacher);
+            copy.id = id;
+            return copy;
+        }
     }
 
     @Test public void newCoursesArePreparedInSequenceAndAppended() {
@@ -83,6 +88,80 @@ public class ImportPlannerTest {
         assertEquals("C9", existing.room);
         assertEquals(ImportPlanner.SkipReason.EXISTS, r.skipped.get(0).reason);
         assertEquals(ImportPlanner.SkipReason.LIMIT, r.skipped.get(1).reason);
+    }
+
+    @Test public void reviewedRowsCaptureEffectiveFieldsInOrderAndMatchTheCandidate() {
+        C original = new C(0, 1, 2, "Math", "1-16周", "A101", "Li");
+        original.id = 42;
+        List<C> live = new ArrayList<>(Arrays.asList(original));
+        ImportPlanner.Plan<C> plan = ImportPlanner.plan(new ArrayList<>(Arrays.asList(original.copy())), Arrays.asList(
+                new C(0, 1, 2, " math ", "1-16", "B202", ""),
+                new C(0, 1, 2, "Math", "1-16", "", ""),
+                new C(0, 1, 2, "Art", "1-16", "C303", ""),
+                new C(0, 1, 2, "Art", "1-16", "", "Wu"),
+                new C(1, 3, 3, "Overflow", "", "D404", "Zhu")), 2, 60,
+                (item, staged, sequence) -> item.id = 1000 + sequence);
+
+        assertEquals(1, plan.result.imported);
+        assertEquals(2, plan.result.updated);
+        assertEquals(2, plan.result.skipped.size());
+        assertEquals(5, plan.decisions.size());
+        ImportPlanner.Decision updated = plan.decisions.get(0);
+        assertEquals(ImportPlanner.Action.UPDATE, updated.action);
+        assertEquals("A101", updated.beforeRoom);
+        assertEquals("B202", updated.room);
+        assertEquals("Li", updated.beforeTeacher);
+        assertEquals("Li", updated.teacher);
+        ImportPlanner.Decision duplicate = plan.decisions.get(1);
+        assertEquals(ImportPlanner.Action.SKIP, duplicate.action);
+        assertEquals(ImportPlanner.SkipReason.EXISTS, duplicate.skipReason);
+        assertEquals("B202", duplicate.room);
+        assertEquals("Li", duplicate.teacher);
+        ImportPlanner.Decision added = plan.decisions.get(2);
+        assertEquals(ImportPlanner.Action.ADD, added.action);
+        assertEquals("C303", added.room);
+        assertEquals("", added.teacher); // later input must not rewrite the earlier preview row
+        ImportPlanner.Decision teacherUpdate = plan.decisions.get(3);
+        assertEquals(ImportPlanner.Action.UPDATE, teacherUpdate.action);
+        assertEquals("C303", teacherUpdate.beforeRoom);
+        assertEquals("C303", teacherUpdate.room);
+        assertEquals("", teacherUpdate.beforeTeacher);
+        assertEquals("Wu", teacherUpdate.teacher);
+        ImportPlanner.Decision limit = plan.decisions.get(4);
+        assertEquals(ImportPlanner.Action.SKIP, limit.action);
+        assertEquals(ImportPlanner.SkipReason.LIMIT, limit.skipReason);
+        assertEquals("D404", limit.room);
+        assertEquals("Zhu", limit.teacher);
+
+        assertFalse(ListTransaction.commit(live, plan.candidate, snapshot -> false));
+        assertEquals(1, live.size());
+        assertEquals("A101", live.get(0).room);
+        assertEquals("Li", live.get(0).teacher);
+        assertEquals(1, ImportPlanner.conflicts(plan).size());
+        assertTrue(ListTransaction.commit(live, plan.candidate, snapshot -> true));
+        assertEquals(2, live.size());
+        assertEquals(42L, live.get(0).id);
+        assertEquals("B202", live.get(0).room);
+        assertEquals(1002L, live.get(1).id);
+        assertEquals("Wu", live.get(1).teacher);
+    }
+
+    @Test public void conflictsUseOnlyAcceptedAddsAndKeepTheMatcherProjection() {
+        C existing = new C(0, 1, 2, "Math", "1-16", "A101", "Li");
+        C addition = new C(0, 1, 2, "Art", "1-16", "C303", "Wu");
+        ImportPlanner.Plan<C> plan = ImportPlanner.plan(new ArrayList<>(Arrays.asList(existing)), Arrays.asList(
+                new C(0, 1, 2, "Math", "1-16", "B202", ""), addition,
+                new C(0, 1, 2, "Art", "1-16", "", ""),
+                new C(0, 1, 2, "Over limit", "1-16", "", "")), 2, 60, null);
+        C projected = new C(4, 7, 8, "Math", "", "B202", "Li");
+        List<ImportPlanner.Conflict<C>> conflicts = ImportPlanner.conflicts(plan, (incoming, old) -> {
+            assertSame(addition, incoming);
+            assertSame(existing, old);
+            return projected;
+        });
+        assertEquals(1, conflicts.size());
+        assertSame(addition, conflicts.get(0).incoming);
+        assertSame(projected, conflicts.get(0).existing);
     }
 
     @Test public void requiredPeriodsUsesLatestEnd() {

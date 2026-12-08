@@ -82,20 +82,24 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         android.app.Dialog[] renderDialog = {null};
         ViewGroup[] gridHolder = {null};
         List<Course> candidate = new ArrayList<>();
+        List<ImportPlanner.Plan<Course>> reviewed = new ArrayList<>(1);
         ui(() -> {
             String text = "Audit Math | 周一 | 1-2 | 1-16周 | Room A | Teacher A\n"
                     + "Audit English | 周一 | 1-2 | 1-16周 | Room B | Teacher B";
             TextTimetableParser.Result parsed = TextTimetableParser.parse(text, 24, 300);
             check(parsed.errors.isEmpty() && parsed.courses.size() == 2, "Overlap fixture did not parse");
             List<Course> imported = new ArrayList<>();
+            int firstTeachingDay = ScheduleDay.weekday(ScheduleDay.at(
+                    (Long) call(current, "calendarStartMillis", new Class<?>[0])));
             for (PdfCourseParser.ParsedCourse item : parsed.courses) {
-                Course c = new Course(); c.name=item.name; c.day=item.day; c.period=item.period;
+                Course c = new Course(); c.name=item.name; c.day=firstTeachingDay; c.period=item.period;
                 c.endPeriod=item.endPeriod; c.weeks=item.weeks; c.room=item.room; c.teacher=item.teacher;
                 imported.add(c);
             }
-            ImportPlanner.Result result = ImportPlanner.merge(candidate, imported, 300, 200,
+            ImportPlanner.Plan<Course> plan = ImportPlanner.plan(candidate, imported, 300, 200,
                     (c, staged, sequence) -> c.id = 900001L + sequence);
-            check(result.imported == 2 && result.skipped.isEmpty(), "Import now handles overlapping rows");
+            reviewed.add(plan);
+            check(plan.result.imported == 2 && plan.result.skipped.isEmpty(), "Import now handles overlapping rows");
             PastelTimetableView.Actions actions = (PastelTimetableView.Actions) java.lang.reflect.Proxy.newProxyInstance(
                     PastelTimetableView.Actions.class.getClassLoader(), new Class[]{PastelTimetableView.Actions.class},
                     (proxy, method, args) -> { if (method.getName().equals("onCourses")) clicked[0] = (long[]) args[0]; return null; });
@@ -135,9 +139,12 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             check(clicked[0] != null && clicked[0].length == 2
                     && clicked[0][0] == candidate.get(0).id && clicked[0][1] == candidate.get(1).id,
                     "Overlap group did not expose both courses");
-            String preview = (String) call(current, "importPreviewText", new Class<?>[]{List.class}, candidate);
+            String preview = (String) call(current, "importPreviewText", new Class<?>[]{ImportPlanner.Plan.class}, reviewed.get(0));
             check(preview.contains(current.getString(R.string.import_overlap_explanation)),
                     "Import preview did not warn about the conflict");
+            check(preview.contains(current.getString(R.string.import_preview_room, "Room B"))
+                    && preview.contains(current.getString(R.string.import_preview_teacher, "Teacher B")),
+                    "Import preview omitted the new course's room or teacher");
         });
         waitForIdleSync();
         @SuppressWarnings("unchecked") List<Course> live = (List<Course>) field(current, "courses");

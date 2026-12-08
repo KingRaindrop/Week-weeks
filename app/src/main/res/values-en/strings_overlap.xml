@@ -10,6 +10,8 @@
     </plurals>
     <string name="import_overlap_explanation">Importing keeps these classes. Tap their shared entry in the week view to view or edit each class. You can also cancel and correct the file first.</string>
     <string name="import_overlap_pair">• %1$s / %2$s: %3$s, periods %4$d–%5$d, with shared teaching weeks</string>
+    <string name="import_overlap_pending_calendar">No academic calendar is set. These are potential overlaps based on teaching weeks.</string>
+    <string name="import_actual_overlap_pair">• %1$s / %2$s: e.g. %3$s, periods %4$d–%5$d</string>
     <plurals name="import_overlap_more">
         <item quantity="one">%1$d more overlapping pair. Open the shared entries after importing to review.</item>
         <item quantity="other">%1$d more overlapping pairs. Open the shared entries after importing to review.</item>

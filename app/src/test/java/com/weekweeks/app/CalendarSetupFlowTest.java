@@ -32,8 +32,12 @@ public class CalendarSetupFlowTest {
         String source = activitySource();
         String flow = source.substring(source.indexOf("private void showImportReview("),
                 source.indexOf("private byte[] readUriBytes"));
-        assertTrue(flow.contains("if (result.changed() && !saveCourses(candidate)) return;"));
-        assertTrue(flow.indexOf("saveCourses(candidate)") < flow.indexOf("flow.committed(result)"));
+        assertTrue(flow.contains("if (result.changed() && !saveCourses(plan.candidate)) return;"));
+        int staged = flow.indexOf("ImportPlanner.Plan<Course> plan = ImportPlanner.plan(");
+        int preview = flow.indexOf(".setMessage(importPreviewText(plan))");
+        assertTrue(staged >= 0 && staged < preview);
+        assertTrue(preview < flow.indexOf("ImportPlanner.Result result = plan.result;"));
+        assertTrue(flow.indexOf("saveCourses(plan.candidate)") < flow.indexOf("flow.committed(result)"));
         assertTrue(flow.indexOf("flow.committed(result)") < flow.indexOf("review.dismiss()"));
         assertTrue(flow.contains("review.setOnShowListener(shown -> review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener"));
         assertTrue(flow.contains("modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow)"));

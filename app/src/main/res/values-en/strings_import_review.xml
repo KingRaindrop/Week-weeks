@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_preview_totals">New: %1$d · Updated: %2$d · Skipped: %3$d</string>
+    <string name="import_preview_order">Rows are applied in source order. Later rows may update a course matched earlier.</string>
+    <string name="import_preview_add">New</string>
+    <string name="import_preview_update">Update</string>
+    <string name="import_preview_skip_exists">Skip: course already exists; no changes</string>
+    <string name="import_preview_skip_limit">Skip: course limit reached</string>
+    <string name="import_preview_room">Room: %1$s</string>
+    <string name="import_preview_teacher">Teacher: %1$s</string>
+    <string name="import_preview_empty_field">Not set</string>
+    <string name="import_preview_value_change">%1$s → %2$s</string>
+</resources>

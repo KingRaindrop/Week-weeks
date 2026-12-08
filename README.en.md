@@ -117,13 +117,15 @@ Reminders may be affected by notification permissions, exact alarm permissions, 
 
 The official application ID is `com.weekweeks.app`. Development and release builds use the same current interface; there are no separate “original” and “pastel” product editions. The internal `pastel` build is retained only as a compatibility testing entry point, not a separate product version. Data does not migrate automatically between different application IDs, and apps from before the rename are not automatically uninstalled.
 
-The current source version is **1.2.9** (`versionCode 12`).
+The current source version is **1.2.10** (`versionCode 13`).
 
-Download: [Week weeks 1.2.9 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.9/week-weeks-1.2.9.apk) · [GitHub Release page](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.9). You can also build from source as described below.
+Download: [Week weeks 1.2.10 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.10/week-weeks-1.2.10.apk) · [GitHub Release page](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.10). You can also build from source as described below.
 
 The official APK does not include the local OPPO Sans font file; the app uses the system font when that file is unavailable.
 
 ## Current changes and verification
+
+In v1.2.10, tap the top-left title to cycle through Timetable, Agenda, and Combined. The import preview shows which courses will be added, updated, or skipped, and oversized pastes leave the draft intact. This update also fixes recurring-event reminder handling and checks course conflicts against actual dates within the semester. Debug and Release each passed **429 unit tests**. Screen taps and mode persistence after a restart were verified in both Week view and List on MuMu.
 
 v1.2.9 adds single-class changes and cancellations, recurring events, and warnings for overlaps between classes and events. XLSX, CSV, TSV, TXT and pasted text now accept weekly grids with weekday and period headings. Text-based PDF import handles more Traditional Chinese labels, full-width digits, and room values. Debug and Release each passed **416 unit tests**; Release Lint reported **0 errors and 7 existing warnings**. MuMu checks covered schedule changes, recurrence, reminder recovery and import preview.
 

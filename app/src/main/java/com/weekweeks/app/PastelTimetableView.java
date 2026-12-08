@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.provider.Settings;
 import android.graphics.Rect;
 import android.view.animation.DecelerateInterpolator;
@@ -15,6 +16,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
 import android.os.Build;
@@ -65,6 +67,8 @@ public class PastelTimetableView extends FrameLayout {
     public interface Actions {
         void onImport();
         void onSettings();
+        /** Cycle the content filter without switching between week and list. */
+        default void onCycleDisplayMode() {}
         /** Switch between light and dark mode. */
         void onToggleTheme();
         void onAdd(int day, int period);
@@ -252,7 +256,7 @@ public class PastelTimetableView extends FrameLayout {
         final FrameLayout heroFrame;
         final View importButton;
         final TextView status, heroTitle, heroTime, heroRoom, heroPeriod, countdown;
-        final TextView weekTitle, previous, next, current, weekSegment, listSegment, modeLabel;
+        final TextView modeTitle, weekTitle, previous, next, current, weekSegment, listSegment, modeLabel;
         TextView notice;
         final boolean agenda;
 
@@ -266,12 +270,20 @@ public class PastelTimetableView extends FrameLayout {
             header.setMinimumHeight(dp(52));
             IconView cap = new IconView(context, "cap", ink);
             header.addView(cap, new LinearLayout.LayoutParams(dp(31), dp(32)));
-            TextView title = text(s(R.string.view_title), 23, ink, true);
-            title.setSingleLine(true);
-            title.setEllipsize(TextUtils.TruncateAt.END);
+            modeTitle = text("", 23, ink, true);
+            modeTitle.setSingleLine(true);
+            modeTitle.setEllipsize(TextUtils.TruncateAt.END);
+            modeTitle.setMinHeight(dp(48));
+            if (actions != null) {
+                modeTitle.setFocusable(true);
+                modeTitle.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(coral, dark ? 48 : 32)),
+                        null, round(Color.WHITE, 8)));
+                modeTitle.setOnClickListener(v -> actions.onCycleDisplayMode());
+            }
+            updateModeTitle();
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
             titleParams.leftMargin = dp(8);
-            header.addView(title, titleParams);
+            header.addView(modeTitle, titleParams);
             importButton = iconButton("import", s(R.string.view_import_timetable), () -> {
                 if (displayMode.showsCourses() && actions != null) actions.onImport();
             });
@@ -391,6 +403,15 @@ public class PastelTimetableView extends FrameLayout {
 
         }
 
+        void updateModeTitle() {
+            String label = s(modeTitleResource(displayMode));
+            if (!label.contentEquals(modeTitle.getText())) modeTitle.setText(label);
+            if (actions != null) {
+                String description = s(R.string.view_title_cycle_desc, label, s(modeTitleResource(displayMode.next())));
+                if (!TextUtils.equals(description, modeTitle.getContentDescription())) modeTitle.setContentDescription(description);
+            }
+        }
+
         void addNotice() {
             notice = text(HINT, 11, muted, false);
             notice.setTag("timetable:notice");
@@ -466,7 +487,16 @@ public class PastelTimetableView extends FrameLayout {
         restartCountdown();
     }
 
+    private static int modeTitleResource(DisplayMode mode) {
+        switch (mode) {
+            case TIMETABLE: return R.string.view_title_timetable;
+            case AGENDA: return R.string.view_title_agenda;
+            default: return R.string.view_title_combined;
+        }
+    }
+
     private void updateModePresentation(PageHeader header) {
+        header.updateModeTitle();
         int modeName = displayMode == DisplayMode.TIMETABLE ? R.string.ui_refinement_mode_courses
                 : displayMode == DisplayMode.AGENDA ? R.string.ui_refinement_mode_agenda : R.string.ui_refinement_mode_combined;
         header.modeLabel.setText(s(R.string.ui_refinement_content_mode, s(modeName)));

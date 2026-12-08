@@ -40,20 +40,26 @@ final class ImportRecoveryDeviceChecks {
         Activity a = i.startActivitySync(new Intent(i.getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         Activity[] restored = {null};
+        String[] previewMessage = {null};
         Instrumentation.ActivityMonitor monitor = null;
         try {
             i.waitForIdleSync();
             ui(i, () -> {
                 PdfCourseParser.ParsedCourse c = new PdfCourseParser.ParsedCourse();
                 c.day = 0; c.period = 1; c.endPeriod = 1; c.name = "Recovery audit"; c.weeks = "1-16";
-                ImportFlowState flow = new ImportFlowState(Arrays.asList(c), "Text", null);
+                c.room = "Q101"; c.teacher = "Teacher QA";
+                PdfCourseParser.ParsedCourse changed = new PdfCourseParser.ParsedCourse();
+                changed.day = c.day; changed.period = c.period; changed.endPeriod = c.endPeriod;
+                changed.name = c.name; changed.weeks = c.weeks; changed.room = "Q202"; changed.teacher = "";
+                List<PdfCourseParser.ParsedCourse> rows = Arrays.asList(c, changed, changed);
+                ImportFlowState flow = new ImportFlowState(rows, "Text", null);
                 ImportFlowState copy = ImportFlowStateCodec.restore(ImportFlowStateCodec.save(flow));
-                check(copy != null && copy.canSubmit() && copy.items().size() == 1, "Text payload Bundle roundtrip failed");
-                copy.committed(new ImportPlanner.Result(1, 0, new ArrayList<>()));
+                check(copy != null && copy.canSubmit() && copy.items().size() == 3, "Text payload Bundle roundtrip failed");
+                copy.committed(new ImportPlanner.Result(1, 1, new ArrayList<>()));
                 copy = ImportFlowStateCodec.restore(ImportFlowStateCodec.save(copy));
                 check(copy != null && !copy.canSubmit() && copy.items().isEmpty(), "Committed result can replay after roundtrip");
                 call(a, "showSettingsDialogV2", new Class<?>[0]);
-                call(a, "parsedAndShowCourses", new Class<?>[]{List.class, String.class, android.net.Uri.class}, Arrays.asList(c), "Text", null);
+                call(a, "parsedAndShowCourses", new Class<?>[]{List.class, String.class, android.net.Uri.class}, rows, "Text", null);
                 check(dialogs(a).isEmpty(), "First result covered settings overlay");
                 call(a, "dismissSettingsOverlay", new Class<?>[0]);
             });
@@ -61,10 +67,23 @@ final class ImportRecoveryDeviceChecks {
             ui(i, () -> {
                 check(dialogs(a).size() == 1, "Queued review not shown");
                 AlertDialog review = (AlertDialog) dialogs(a).get(0);
+                TextView message = review.findViewById(android.R.id.message);
+                check(message != null, "No visible import preview text");
+                previewMessage[0] = message.getText().toString();
+                check(previewMessage[0].contains(a.getString(R.string.import_preview_totals, 1, 1, 1)),
+                        "Preview did not classify each row by the merge result");
+                check(previewMessage[0].contains(a.getString(R.string.import_preview_room,
+                        a.getString(R.string.import_preview_value_change, "Q101", "Q202"))),
+                        "Preview did not show the room change");
+                check(previewMessage[0].contains(a.getString(R.string.import_preview_teacher, "Teacher QA")),
+                        "Preview did not show the retained teacher");
+                check(previewMessage[0].contains(a.getString(R.string.import_preview_skip_exists)),
+                        "Preview did not explain the skipped duplicate");
                 // Force the existing guarded failure path without touching storage or publishing courses.
                 set(a, "storageLocked", true);
                 review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
                 check(review.isShowing(), "Failed import dismissed its review");
+                check(previewMessage[0].contentEquals(message.getText()), "Failed import changed the reviewed decisions");
                 check(((ImportFlowState) field(a, "importFlow")).canSubmit(), "Failed import erased payload");
                 set(a, "storageLocked", false);
             });
@@ -77,6 +96,9 @@ final class ImportRecoveryDeviceChecks {
                 Activity r = restored[0];
                 check(dialogs(r).size() == 1 && dialogs(r).get(0).isShowing(), "Visible review not restored");
                 check(((ImportFlowState)field(r, "importFlow")).items().get(0).name.equals("Recovery audit"), "Review payload lost");
+                TextView message = dialogs(r).get(0).findViewById(android.R.id.message);
+                check(message != null && previewMessage[0].contentEquals(message.getText()),
+                        "Restored preview differed from the reviewed candidate");
                 EditText start = new EditText(r); start.setText("2026-09-01");
                 EditText end = new EditText(r); end.setText("2027-01-31");
                 CalendarSetupDialog.State state = new CalendarSetupDialog.State(true, "2026-09-01", "2027-01-31");

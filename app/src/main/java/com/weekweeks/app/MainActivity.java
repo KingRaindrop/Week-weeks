@@ -61,6 +61,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -984,12 +985,12 @@ public class MainActivity extends AppCompatActivity {
         if (alarmManager != null) {
             cancelScheduledClassReminders(alarmManager);
         }
-        long now = System.currentTimeMillis();
-        List<ReminderScheduler.Entry> entries = ReminderPlanBuilder.build(
-                storageLocked ? java.util.Collections.emptyList() : courses,
-                eventsLocked ? java.util.Collections.emptyList() : personalEvents,
-                now, ReminderSourceRebuilder.courseDetails(calendarStartMillis(), calendarEndMillis(), periodTimes));
-        ReminderScheduler.replaceSchedule(this, entries, !storageLocked, !eventsLocked);
+        ReminderScheduler.updateAfterEdit(this,
+                storageLocked ? Collections.emptyList() : courses,
+                eventsLocked ? Collections.emptyList() : personalEvents,
+                System.currentTimeMillis(),
+                ReminderSourceRebuilder.courseDetails(calendarStartMillis(), calendarEndMillis(), periodTimes),
+                !storageLocked, !eventsLocked);
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(REMINDER_CODES_KEY).apply();
     }
 
@@ -1097,6 +1098,9 @@ public class MainActivity extends AppCompatActivity {
             pastelTimetable = new PastelTimetableView(this, isDarkMode, pastelAccent(), new PastelTimetableView.Actions() {
                 @Override public void onImport() { showImportChooser(); }
                 @Override public void onSettings() { showSettingsDialogV2(); }
+                @Override public void onCycleDisplayMode() {
+                    if (mayOpenModal() && saveDisplayMode(displayMode.next())) render();
+                }
                 @Override public void onToggleTheme() { toggleTheme(); }
                 @Override public void onAdd(int day, int period) {
                     showPastelCourseEditor(null, clamp(day, 0, 6), clamp(period, 1, periodCount()));
@@ -3088,7 +3092,7 @@ public class MainActivity extends AppCompatActivity {
                 if(change.target!=0 && (change.target!=occurrence.actualDate || change.first!=occurrence.period || change.last!=occurrence.endPeriod)) {
                     Course moved=LessonSchedule.project(latest,source,change);
                     for(Course other:courses) for(Course c:current.between(other,change.target,change.target))
-                        if((c.id!=id || c.sourceDate!=source) && periodsOverlap(c,moved)) return courseConflictMessage(c);
+                        if ((c.id != id || c.sourceDate != source) && LessonSchedule.overlaps(c, moved)) return courseConflictMessage(c);
                 }
                 List<Course> candidate=copyCourses();
                 for(Course c:candidate) if(c.id==id){
@@ -3242,33 +3246,33 @@ public class MainActivity extends AppCompatActivity {
         draft.room = cleanField(d.room);
         draft.teacher = cleanField(d.teacher);
         draft.color = safeColor(d.color);
-        if(!draft.changes.isEmpty()) {
-            LessonSchedule term=lessons();
-            for(java.util.Iterator<Integer> it=draft.changes.keySet().iterator();it.hasNext();) if(!term.active(draft,it.next())) it.remove();
+        LessonSchedule term = lessons();
+        for (java.util.Iterator<Integer> it = draft.changes.keySet().iterator(); it.hasNext();) {
+            if (!term.active(draft, it.next())) it.remove();
         }
-        // Same rule as the classic editor: only a changed schedule needs a conflict check.
+        List<Course> occurrences = term.inTerm(draft);
+        // Metadata-only edits must not be blocked by an existing overlap.
         if (isScheduleChanged(draft, editing)) {
-            Course conflict = findCourseConflict(draft);
+            if (occurrences.isEmpty()) return getString(R.string.main_no_class_dates);
+            Course conflict = term.editConflict(draft, occurrences, courses);
             if (conflict != null) return courseConflictMessage(conflict);
         }
-        int visibleWeek = AgendaDates.week(calendarStartMillis(), pastelDisplayedStart());
-        if (!courseOccursInTeachingWeek(draft, visibleWeek)) {
-            visibleWeek = 0;
-            for (int week = 1; week <= calendarTotalWeeks(); week++) {
-                if (courseOccursInTeachingWeek(draft, week)) {
-                    visibleWeek = week;
-                    break;
-                }
+        // Keep the viewed week when it contains the course; otherwise jump to its first actual lesson.
+        int targetDate = 0;
+        int shownStart = ScheduleDay.at(pastelDisplayedStart());
+        int shownEnd = ScheduleDay.shift(shownStart, 6);
+        for (Course occurrence : occurrences) {
+            if (targetDate == 0) targetDate = occurrence.actualDate;
+            if (occurrence.actualDate >= shownStart && occurrence.actualDate <= shownEnd) {
+                targetDate = occurrence.actualDate;
+                break;
             }
-        }
-        if (visibleWeek == 0 && (editing == null || isScheduleChanged(draft, editing))) {
-            return getString(R.string.main_no_class_dates);
         }
         List<Course> candidate = copyCourses();
         upsertCourse(candidate, draft, d.colorManuallySelected);
         if (!saveCourses(candidate)) return getString(R.string.main_save_failed_retry);
-        if (displayMode.showsCourses()) selectedDay = draft.day;
-        if (displayMode.showsCourses() && visibleWeek > 0) browsePastelDate(courseDateMillisForWeek(draft.day, visibleWeek));
+        if (displayMode.showsCourses()) selectedDay = targetDate == 0 ? draft.day : ScheduleDay.weekday(targetDate);
+        if (displayMode.showsCourses() && targetDate != 0) browsePastelDate(ScheduleDay.millis(targetDate));
         else render();
         Toast.makeText(this, editing != null ? getString(R.string.main_changes_saved) : getString(R.string.main_added_to_timetable), Toast.LENGTH_SHORT).show();
         return null;
@@ -4088,6 +4092,18 @@ public class MainActivity extends AppCompatActivity {
         return getString(R.string.display_mode_combined);
     }
 
+    /** Both display-mode controls save the same preference, without touching timetable data. */
+    private boolean saveDisplayMode(DisplayMode chosen) {
+        if (chosen == displayMode) return true;
+        if (!SafePreferences.commit(getSharedPreferences(PREFS_NAME, MODE_PRIVATE),
+                new PreferenceTransaction().put(DisplayMode.PREF_KEY, chosen.storedValue))) {
+            Toast.makeText(this, R.string.display_mode_save_failed, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        displayMode = chosen;
+        return true;
+    }
+
     private void showDisplayModeDialog() {
         ModalCoordinator.Token token = acquireModal("display_mode");
         if (token == null) return;
@@ -4119,18 +4135,10 @@ public class MainActivity extends AppCompatActivity {
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             DisplayMode chosen = modes[selected[0]];
-            if (chosen == displayMode) {
-                dialog.dismiss();
-                return;
-            }
-            if (!SafePreferences.commit(getSharedPreferences(PREFS_NAME, MODE_PRIVATE),
-                    new PreferenceTransaction().put(DisplayMode.PREF_KEY, chosen.storedValue))) {
-                Toast.makeText(this, R.string.display_mode_save_failed, Toast.LENGTH_LONG).show();
-                return;
-            }
-            displayMode = chosen;
+            boolean changed = chosen != displayMode;
+            if (!saveDisplayMode(chosen)) return;
             dialog.dismiss();
-            render();
+            if (changed) render();
         });
     }
 
@@ -5301,8 +5309,7 @@ public class MainActivity extends AppCompatActivity {
         if (alarmManager != null) {
             cancelScheduledClassReminders(alarmManager, legacyReminderCodes);
         }
-        // Timetable deletion must preserve independent events, including an unreadable event store.
-        ReminderScheduler.replaceSchedule(this, java.util.Collections.emptyList(), true, false);
+        // The differential update below removes only the deleted course reminders.
         courses.clear();
         storageLocked = false;
         loadPeriodTimes();
@@ -5552,9 +5559,6 @@ public class MainActivity extends AppCompatActivity {
             Course course = new Course();
             course.day = item.day; course.period = item.period; course.endPeriod = item.endPeriod;
             course.name = item.name; course.weeks = item.weeks; course.room = item.room; course.teacher = item.teacher;
-            Integer sharedColor = CourseColorRules.findColor(courses, course.name);
-            if (sharedColor == null) sharedColor = CourseColorRules.findColor(parsedCourses, course.name);
-            course.color = sharedColor != null ? sharedColor : previewCourseColorForDay(parsedCourses, course.day);
             parsedCourses.add(course);
         }
         if (parsedCourses.isEmpty()) {
@@ -5563,26 +5567,25 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.main_no_courses_found, flow.sourceLabel), Toast.LENGTH_LONG).show();
             return;
         }
+        // The review owns this candidate. A restored review stages afresh from the saved draft and timetable.
+        long baseId = System.currentTimeMillis();
+        ImportPlanner.Plan<Course> plan = ImportPlanner.plan(copyCourses(), parsedCourses, MAX_COURSES, MAX_FIELD_LENGTH,
+                (parsed, staged, sequence) -> {
+                    parsed.id = baseId + sequence;
+                    Integer sharedColor = CourseColorRules.findColor(staged, parsed.name);
+                    parsed.color = sharedColor != null ? sharedColor : chooseCourseColorForDay(staged, parsed.day, parsed.id);
+                });
         AlertDialog review = new MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.main_import_result_title)).setMessage(importPreviewText(parsedCourses))
+                .setTitle(getString(R.string.main_import_result_title)).setMessage(importPreviewText(plan))
                 .setPositiveButton(getString(R.string.main_confirm_import), null)
                 .setNegativeButton(getString(R.string.action_cancel), null).create();
         review.setOnShowListener(shown -> review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (flow != importFlow || !flow.canSubmit()) return; // also rejects duplicate clicks after commit
-            List<Course> candidate = copyCourses();
-            List<Course> attempt = new ArrayList<>();
-            for (Course parsed : parsedCourses) attempt.add(parsed.copy());
-            long baseId = System.currentTimeMillis();
-            ImportPlanner.Result result = ImportPlanner.merge(candidate, attempt, MAX_COURSES, MAX_FIELD_LENGTH,
-                    (parsed, staged, sequence) -> {
-                        parsed.id = baseId + sequence;
-                        Integer sharedColor = CourseColorRules.findColor(staged, parsed.name);
-                        parsed.color = sharedColor != null ? sharedColor : chooseCourseColorForDay(staged, parsed.day, parsed.id);
-                    });
-            if (result.changed() && !saveCourses(candidate)) return; // retain review and immutable parsed draft
+            ImportPlanner.Result result = plan.result;
+            if (result.changed() && !saveCourses(plan.candidate)) return; // retain the reviewed candidate for retry
             flow.committed(result); // durable write succeeded: clear submit payload BEFORE render/dismiss/recreation
             if (result.changed() && displayMode.showsCourses()) {
-                selectedDay = parsedCourses.get(0).day; viewingWeek = 0; pastelBrowseDate = 0; render();
+                selectedDay = plan.decisions.get(0).day; viewingWeek = 0; pastelBrowseDate = 0; render();
             }
             modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
             review.dismiss();
@@ -5590,18 +5593,21 @@ public class MainActivity extends AppCompatActivity {
         showOwnedDialog(token, review, true, () -> cancelImportWindow(flow, ImportFlowState.Stage.REVIEW), null);
     }
 
-    private String importPreviewText(List<Course> parsedCourses) {
+    private String importPreviewText(ImportPlanner.Plan<Course> plan) {
         StringBuilder preview = new StringBuilder();
-        List<ImportPlanner.Conflict<Course>> conflicts = ImportPlanner.conflicts(
-                copyCourses(), parsedCourses, MAX_COURSES, MAX_FIELD_LENGTH);
+        boolean calendarSet = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(CALENDAR_INITIALIZED_KEY, containsLegacyCalendar());
+        List<ImportPlanner.Conflict<Course>> conflicts = findImportConflicts(plan, calendarSet ? lessons() : null);
         if (!conflicts.isEmpty()) {
+            if (!calendarSet) preview.append(getString(R.string.import_overlap_pending_calendar)).append('\n');
             preview.append(getResources().getQuantityString(R.plurals.import_overlap_count,
                     conflicts.size(), conflicts.size())).append('\n');
             preview.append(getString(R.string.import_overlap_explanation)).append('\n');
             for (int i = 0; i < Math.min(12, conflicts.size()); i++) {
                 ImportPlanner.Conflict<Course> conflict = conflicts.get(i);
-                preview.append(getString(R.string.import_overlap_pair, conflict.incoming.name,
-                        conflict.existing.name, dayNames[conflict.incoming.day],
+                preview.append(getString(calendarSet ? R.string.import_actual_overlap_pair : R.string.import_overlap_pair,
+                        conflict.incoming.name, conflict.existing.name,
+                        calendarSet ? ScheduleDay.label(conflict.existing.actualDate) : dayNames[conflict.incoming.day],
                         Math.max(conflict.incoming.period, conflict.existing.period),
                         Math.min(conflict.incoming.endPeriod, conflict.existing.endPeriod))).append('\n');
             }
@@ -5610,13 +5616,13 @@ public class MainActivity extends AppCompatActivity {
             preview.append('\n');
         }
         preview.append(getString(R.string.main_preview_stats)).append('\n');
-        preview.append(getString(R.string.main_preview_parsed, parsedCourses.size())).append("\n\n");
+        preview.append(getString(R.string.main_preview_parsed, plan.decisions.size())).append('\n');
+        preview.append(getString(R.string.import_preview_totals, plan.result.imported,
+                plan.result.updated, plan.result.skipped.size())).append("\n\n");
 
         preview.append(getString(R.string.main_preview_days)).append('\n');
         int[] perDay = new int[7];
-        for (Course c : parsedCourses) {
-            perDay[c.day]++;
-        }
+        for (ImportPlanner.Decision row : plan.decisions) perDay[row.day]++;
         for (int i = 0; i < 7; i++) {
             if (perDay[i] > 0) {
                 preview.append(getString(R.string.main_preview_per_day, dayNames[i], perDay[i]));
@@ -5625,27 +5631,46 @@ public class MainActivity extends AppCompatActivity {
         preview.append("\n\n");
 
         preview.append(getString(R.string.main_preview_periods)).append('\n');
-        int[] perPeriod = new int[periodCount() + 1];
-        for (Course c : parsedCourses) {
-            for (int p = c.period; p <= c.endPeriod; p++) {
-                if (p >= 1 && p <= periodCount()) perPeriod[p]++;
-            }
+        int periods = periodCount();
+        int[] perPeriod = new int[periods + 1];
+        for (ImportPlanner.Decision row : plan.decisions) {
+            for (int p = Math.max(1, row.start); p <= Math.min(periods, row.end); p++) perPeriod[p]++;
         }
-        for (int i = 1; i <= periodCount(); i++) {
+        for (int i = 1; i <= periods; i++) {
             if (perPeriod[i] > 0) {
                 preview.append(getString(R.string.main_preview_per_period, i, perPeriod[i]));
-                if (i % 4 == 0) preview.append("\n");
+                if (i % 4 == 0) preview.append('\n');
             }
         }
         preview.append("\n\n");
 
         preview.append(getString(R.string.main_preview_courses)).append('\n');
-        for (int i = 0; i < parsedCourses.size(); i++) {
-            Course c = parsedCourses.get(i);
-            preview.append(getString(R.string.main_preview_item,
-                i+1, c.name, dayNames[c.day], c.period, c.endPeriod, c.weeks));
+        preview.append(getString(R.string.import_preview_order)).append('\n');
+        for (int i = 0; i < plan.decisions.size(); i++) {
+            ImportPlanner.Decision row = plan.decisions.get(i);
+            boolean update = row.action == ImportPlanner.Action.UPDATE;
+            int status = row.action == ImportPlanner.Action.ADD ? R.string.import_preview_add
+                    : update ? R.string.import_preview_update : row.skipReason == ImportPlanner.SkipReason.LIMIT
+                    ? R.string.import_preview_skip_limit : R.string.import_preview_skip_exists;
+            preview.append(getString(R.string.main_preview_item, i + 1, row.name,
+                    dayNames[row.day], row.start, row.end, row.weeks));
+            preview.append("   ").append(getString(status)).append('\n');
+            preview.append("   ").append(getString(R.string.import_preview_room,
+                    importPreviewField(row.beforeRoom, row.room, update))).append('\n');
+            preview.append("   ").append(getString(R.string.import_preview_teacher,
+                    importPreviewField(row.beforeTeacher, row.teacher, update))).append("\n\n");
         }
         return preview.toString();
+    }
+
+    private String importPreviewField(String before, String value, boolean update) {
+        String after = importPreviewFieldValue(value);
+        if (!update || TextUtils.equals(before, value)) return after;
+        return getString(R.string.import_preview_value_change, importPreviewFieldValue(before), after);
+    }
+
+    private String importPreviewFieldValue(String value) {
+        return value == null || value.trim().isEmpty() ? getString(R.string.import_preview_empty_field) : value;
     }
 
     /** RESULT contains counts only, never the payload that could submit courses a second time. */
@@ -5782,16 +5807,6 @@ public class MainActivity extends AppCompatActivity {
         return bestCourseColor(usedColors);
     }
 
-    private int previewCourseColorForDay(List<Course> parsed, int day) {
-        List<Integer> usedColors = new ArrayList<>();
-        for (Course course : parsed) {
-            if (course.day == day) {
-                usedColors.add(safeColor(course.color));
-            }
-        }
-        return bestCourseColor(usedColors);
-    }
-
     private int bestCourseColor(List<Integer> usedColors) {
         if (usedColors.isEmpty()) {
             return COURSE_COLORS[0];
@@ -5855,24 +5870,28 @@ public class MainActivity extends AppCompatActivity {
         CourseColorRules.applyColor(candidate, stored.name, stored.color);
     }
 
-    private Course findCourseConflict(Course draft) {
-        LessonSchedule term=null; List<Course> targets=null;
-        for (Course course : courses) {
-            if(course.temporary || course.id==draft.id) continue;
-            if(!course.changes.isEmpty() || !draft.changes.isEmpty()) {
-                if(term==null){term=lessons();targets=term.between(draft,term.start,term.end);}
-                for(Course other:term.between(course,term.start,term.end)) for(Course c:targets)
-                    if(c.actualDate==other.actualDate && periodsOverlap(c,other))return other;
-                continue;
-            }
-            if (course.day != draft.day) {
-                continue;
-            }
-            if (periodsOverlap(course, draft) && weeksOverlap(course.weeks, draft.weeks)) {
-                return course;
-            }
+    private List<ImportPlanner.Conflict<Course>> findImportConflicts(ImportPlanner.Plan<Course> plan, LessonSchedule term) {
+        if (term == null) return ImportPlanner.conflicts(plan);
+        Map<Course, List<Course>> occurrences = new IdentityHashMap<>();
+        return ImportPlanner.conflicts(plan, (incoming, existing) -> {
+            if (!LessonSchedule.mayOverlap(incoming, existing)) return null;
+            return LessonSchedule.firstOverlap(cachedOccurrences(occurrences, term, incoming),
+                    cachedOccurrences(occurrences, term, existing));
+        });
+    }
+
+    private static List<Course> cachedOccurrences(Map<Course, List<Course>> cache, LessonSchedule term, Course course) {
+        List<Course> occurrences = cache.get(course);
+        if (occurrences == null) {
+            occurrences = term.inTerm(course);
+            cache.put(course, occurrences);
         }
-        return null;
+        return occurrences;
+    }
+
+    private Course findCourseConflict(Course draft) {
+        LessonSchedule term = lessons();
+        return term.editConflict(draft, term.inTerm(draft), courses);
     }
 
     private boolean isScheduleChanged(Course draft, Course editing) {
@@ -5894,23 +5913,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String courseConflictMessage(Course conflict) {
-        String weeks = conflict.weeks == null ? "" : conflict.weeks.trim();
-        StringBuilder builder = new StringBuilder(getString(R.string.main_conflict_with, conflict.name))
-                .append(dayNames[conflict.day])
-                .append(' ')
-                .append(conflict.periodLabel());
-        if (!weeks.isEmpty()) {
-            builder.append(' ').append(weeks);
-        }
-        return builder.toString();
-    }
-
-    private boolean periodsOverlap(Course left, Course right) {
-        return left.period <= right.endPeriod && right.period <= left.endPeriod;
-    }
-
-    private boolean weeksOverlap(String left, String right) {
-        return TimetableRules.weeksOverlap(left, right);
+        return getString(R.string.main_conflict_with, conflict.name)
+                + ScheduleDay.label(conflict.actualDate) + ' ' + dayNames[conflict.day] + ' ' + conflict.periodLabel();
     }
 
     private boolean[] parseWeekSet(String value) {

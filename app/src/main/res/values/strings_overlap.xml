@@ -6,5 +6,7 @@
     <plurals name="import_overlap_count"><item quantity="other">发现 %1$d 组课程时间冲突</item></plurals>
     <string name="import_overlap_explanation">确认导入会保留这些课程。周视图会显示多课程入口，你可以点开查看、编辑。也可取消导入后修改文件。</string>
     <string name="import_overlap_pair">• %1$s / %2$s：%3$s 第%4$d至%5$d节，上课周有交集</string>
+    <string name="import_overlap_pending_calendar">尚未设置校历，以下是按上课周推算的可能冲突。</string>
+    <string name="import_actual_overlap_pair">• %1$s / %2$s：例如 %3$s 第%4$d至%5$d节</string>
     <plurals name="import_overlap_more"><item quantity="other">另有 %1$d 组冲突；导入后可在对应课格中查看。</item></plurals>
 </resources>

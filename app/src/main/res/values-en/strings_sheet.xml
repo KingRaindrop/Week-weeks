@@ -136,6 +136,8 @@
   <string name="sheet_reminder_expired_status">Reminder time passed (was: %1$s)</string>
   <string name="sheet_reminder_passed_message">The reminder time has already passed and won\'t be sent later. Go back to change the time, or save this event with no reminder.</string>
   <string name="sheet_reminder_passed_title">Reminder time has passed</string>
+  <string name="sheet_no_future_repeat_reminder_title">No upcoming reminder</string>
+  <string name="sheet_no_future_repeat_reminder_message">This repeating event has no future reminder. Go back to change the time, end date, or reminder lead time, or save without a reminder.</string>
   <string name="sheet_room_hint">Room / location</string>
   <string name="sheet_save_changes">Save changes</string>
   <string name="sheet_save_without_reminder">Save without reminder</string>

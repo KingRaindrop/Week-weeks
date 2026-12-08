@@ -2,12 +2,16 @@ package com.weekweeks.app;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ClipData;
 import android.content.Intent;
 import android.os.Bundle;
 import android.widget.EditText;
+import androidx.core.view.ContentInfoCompat;
+import androidx.core.view.ViewCompat;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 
 /** Exercises a real Activity recreation, using only the isolated audit application. */
 final class PasteImportDeviceChecks {
@@ -37,8 +41,17 @@ final class PasteImportDeviceChecks {
                     throw new AssertionError("Paste-import sheet is lost on Activity recreation: no saved draft");
                 Object sheet = field(activity, "activePasteImport");
                 EditText input = (EditText)field(sheet, "activePasteInput");
-                input.setText("数学 | 周一 | 1-2节 | 1-16周 | A101\n未输入完成的第二行");
+                String raw = "数学 | 周一 | 1-2节 | 1-16周 | A101\n未输入完成的第二行";
+                input.setText(raw);
                 input.setSelection(3, 8);
+                char[] large = new char[TextTimetableParser.MAX_TEXT_CHARS];
+                Arrays.fill(large, '课');
+                ClipData clip = ClipData.newPlainText("synthetic fixture", "Short first item");
+                clip.addItem(new ClipData.Item(new String(large)));
+                ContentInfoCompat paste = new ContentInfoCompat.Builder(clip, ContentInfoCompat.SOURCE_CLIPBOARD).build();
+                if (ViewCompat.performReceiveContent(input, paste) != null || !raw.contentEquals(input.getText())
+                        || input.getSelectionStart() != 3 || input.getSelectionEnd() != 8)
+                    throw new AssertionError("Oversized paste must not insert a prefix or alter the draft or selection");
             } catch (Throwable t) { failure[0] = t; }
         });
         if (failure[0] != null) { instrumentation.runOnMainSync(activity::finish); throw failure[0]; }

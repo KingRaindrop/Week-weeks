@@ -1,0 +1,3 @@
+<resources>
+    <string name="sheet_paste_too_long">文字最多 %1$d 個字元。此次輸入未套用，現有草稿已保留。請縮短內容或分批匯入。</string>
+</resources>

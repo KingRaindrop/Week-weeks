@@ -1,0 +1,3 @@
+<resources>
+    <string name="sheet_paste_too_long">Character limit: %1$d. Your draft was kept unchanged. Shorten the text or import it in parts.</string>
+</resources>

@@ -81,6 +81,7 @@ public final class DisplayModeDeviceTest extends Instrumentation {
             });
             status("PASS absent display preference defaults to combined with original course and event sources");
             for (DisplayMode mode : DisplayMode.values()) confirmMode(mode);
+            cycleFromHeader();
             cancelRestoredDraft();
             disabledRemindersStayDisabled();
             chineseLightScreenshots();
@@ -177,6 +178,37 @@ public final class DisplayModeDeviceTest extends Instrumentation {
             assertSourcesAndPlan(true, null);
         });
         status("PASS " + mode + ": real settings confirmation, filters, hidden recovery and recreation; data/reminders preserved");
+    }
+
+    private void cycleFromHeader() throws Throwable {
+        DisplayMode[] modes = {DisplayMode.COMBINED, DisplayMode.TIMETABLE, DisplayMode.AGENDA};
+        int[] titles = {R.string.view_title_combined, R.string.view_title_timetable, R.string.view_title_agenda};
+        for (boolean list : new boolean[]{false, true}) {
+            ui(() -> timetable().restoreUiState(list, 0));
+            settle();
+            ui(() -> {
+                String schedule = prefs.getString(SCHEDULE_KEY, null);
+                Object[] headers = (Object[]) field(timetable(), "headers");
+                TextView title = (TextView) field(headers[list ? 1 : 0], "modeTitle");
+                TextView otherTitle = (TextView) field(headers[list ? 0 : 1], "modeTitle");
+                for (int i = 0; i < modes.length; i++) {
+                    int next = (i + 1) % modes.length;
+                    String currentLabel = current.getString(titles[i]), nextLabel = current.getString(titles[next]);
+                    check(title.isShown() && currentLabel.contentEquals(title.getText()), "Visible title has wrong mode");
+                    check(current.getString(R.string.view_title_cycle_desc, currentLabel, nextLabel)
+                            .contentEquals(title.getContentDescription()), "Title does not announce the next mode");
+                    check(title.performClick(), "Mode title did not accept click");
+                    assertMode(modes[next], list);
+                    check(nextLabel.contentEquals(title.getText()) && nextLabel.contentEquals(otherTitle.getText()),
+                            "Week and list titles did not refresh together");
+                    check(modes[next].storedValue.equals(prefs.getString(DisplayMode.PREF_KEY, null)),
+                            "Title did not save the same display preference as Settings");
+                    check(modeDialogOrNull() == null, "Title shortcut opened a mode dialog");
+                    assertSourcesAndPlan(true, schedule);
+                }
+            });
+        }
+        status("PASS mode title cycles directly in week and list layouts without changing dates, data or reminders");
     }
 
     private void cancelRestoredDraft() throws Throwable {

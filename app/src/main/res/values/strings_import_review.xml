@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_preview_totals">新增 %1$d · 更新 %2$d · 跳过 %3$d</string>
+    <string name="import_preview_order">按原文顺序应用；若多条匹配同一课程，后续条目可继续更新。</string>
+    <string name="import_preview_add">新增</string>
+    <string name="import_preview_update">更新</string>
+    <string name="import_preview_skip_exists">跳过：已存在，信息无变化</string>
+    <string name="import_preview_skip_limit">跳过：已达课程上限</string>
+    <string name="import_preview_room">教室：%1$s</string>
+    <string name="import_preview_teacher">老师：%1$s</string>
+    <string name="import_preview_empty_field">未填写</string>
+    <string name="import_preview_value_change">%1$s → %2$s</string>
+</resources>

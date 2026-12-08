@@ -47,23 +47,95 @@ final class ImportPlanner {
         Conflict(T existing, T incoming) { this.existing = existing; this.incoming = incoming; }
     }
 
-    /** Preview only: matches merge's duplicate/capacity rules without changing either input. */
+    enum Action { ADD, UPDATE, SKIP }
+
+    /** Immutable row as seen at this step; later duplicate rows can update the same course again. */
+    static final class Decision {
+        final Action action;
+        final SkipReason skipReason;
+        final int day, start, end;
+        final String name, weeks, room, teacher, beforeRoom, beforeTeacher;
+
+        private Decision(Item incoming, Action action, SkipReason reason, Item before, String room, String teacher) {
+            this.action = action;
+            skipReason = reason;
+            day = incoming.importDay();
+            start = incoming.importStart();
+            end = incoming.importEnd();
+            name = incoming.importName();
+            weeks = incoming.importWeeks();
+            this.room = room;
+            this.teacher = teacher;
+            beforeRoom = before == null ? null : before.importRoom();
+            beforeTeacher = before == null ? null : before.importTeacher();
+        }
+    }
+
+    /** Owns an isolated candidate snapshot and the ordered decisions that produced it. */
+    static final class Plan<T extends Item> {
+        final List<T> candidate;
+        final List<Decision> decisions;
+        final Result result;
+        private final int originalCount;
+
+        private Plan(List<T> candidate, List<Decision> decisions, Result result, int originalCount) {
+            this.candidate = Collections.unmodifiableList(candidate);
+            this.decisions = Collections.unmodifiableList(decisions);
+            this.result = result;
+            this.originalCount = originalCount;
+        }
+    }
+
+    /** The caller transfers ownership of independent copies, never the live timetable or draft. */
+    static <T extends Item> Plan<T> plan(List<T> candidate, List<T> parsed, int maxCourses,
+                                         int maxFieldLength, Preparer<T> preparer) {
+        int originalCount = candidate.size();
+        List<Decision> decisions = new ArrayList<>();
+        Result result = stage(candidate, parsed, maxCourses, maxFieldLength, preparer, decisions);
+        return new Plan<>(candidate, decisions, result, originalCount);
+    }
+
+    /** Return the existing course or its actual occurrence on conflict; null otherwise. */
+    interface ConflictMatcher<T extends Item> { T overlap(T incoming, T existing); }
+
+    static <T extends Item> List<Conflict<T>> conflicts(Plan<T> plan) {
+        return conflicts(plan, ImportPlanner::templateOverlap);
+    }
+
+    static <T extends Item> List<Conflict<T>> conflicts(Plan<T> plan, ConflictMatcher<T> matcher) {
+        List<Conflict<T>> result = new ArrayList<>();
+        for (int i = plan.originalCount; i < plan.candidate.size(); i++) {
+            collectConflicts(result, plan.candidate.get(i), plan.candidate.subList(0, i), matcher);
+        }
+        return result;
+    }
+
+    /** Template-only preview for callers that need no staged changes. */
     static <T extends Item> List<Conflict<T>> conflicts(List<T> existing, List<T> parsed,
                                                        int maxCourses, int maxFieldLength) {
         List<T> staged = new ArrayList<>(existing);
         List<Conflict<T>> result = new ArrayList<>();
         for (T incoming : parsed) {
             if (findMatch(staged, incoming, maxFieldLength) != null || staged.size() >= maxCourses) continue;
-            for (T other : staged) {
-                if (other.importDay() == incoming.importDay()
-                        && other.importStart() <= incoming.importEnd()
-                        && incoming.importStart() <= other.importEnd()
-                        && TimetableRules.weeksOverlap(other.importWeeks(), incoming.importWeeks()))
-                    result.add(new Conflict<>(other, incoming));
-            }
+            collectConflicts(result, incoming, staged, ImportPlanner::templateOverlap);
             staged.add(incoming);
         }
         return result;
+    }
+
+    private static <T extends Item> void collectConflicts(List<Conflict<T>> result, T incoming,
+            List<T> earlier, ConflictMatcher<T> matcher) {
+        for (T other : earlier) {
+            T match = matcher.overlap(incoming, other);
+            if (match != null) result.add(new Conflict<>(match, incoming));
+        }
+    }
+
+    private static <T extends Item> T templateOverlap(T incoming, T existing) {
+        return existing.importDay() == incoming.importDay()
+                && existing.importStart() <= incoming.importEnd()
+                && incoming.importStart() <= existing.importEnd()
+                && TimetableRules.weeksOverlap(existing.importWeeks(), incoming.importWeeks()) ? existing : null;
     }
 
     /**
@@ -73,6 +145,11 @@ final class ImportPlanner {
      */
     static <T extends Item> Result merge(List<T> candidate, List<T> parsed, int maxCourses,
                                          int maxFieldLength, Preparer<T> preparer) {
+        return stage(candidate, parsed, maxCourses, maxFieldLength, preparer, null);
+    }
+
+    private static <T extends Item> Result stage(List<T> candidate, List<T> parsed, int maxCourses,
+            int maxFieldLength, Preparer<T> preparer, List<Decision> decisions) {
         int imported = 0;
         int updated = 0;
         List<Skip> skipped = new ArrayList<>();
@@ -85,7 +162,10 @@ final class ImportPlanner {
                 if (sameText(existing.importRoom(), room, maxFieldLength)
                         && sameText(existing.importTeacher(), teacher, maxFieldLength)) {
                     skipped.add(new Skip(SkipReason.EXISTS, item.importName()));
+                    if (decisions != null) decisions.add(new Decision(item, Action.SKIP, SkipReason.EXISTS, null,
+                            existing.importRoom(), existing.importTeacher()));
                 } else {
+                    if (decisions != null) decisions.add(new Decision(item, Action.UPDATE, null, existing, room, teacher));
                     existing.applyImportedLocation(room, teacher);
                     updated++;
                 }
@@ -93,10 +173,14 @@ final class ImportPlanner {
             }
             if (candidate.size() >= maxCourses) {
                 skipped.add(new Skip(SkipReason.LIMIT, item.importName()));
+                if (decisions != null) decisions.add(new Decision(item, Action.SKIP, SkipReason.LIMIT, null,
+                        item.importRoom(), item.importTeacher()));
                 continue;
             }
             if (preparer != null) preparer.prepare(item, candidate, imported + updated + skipped.size());
             candidate.add(item);
+            if (decisions != null) decisions.add(new Decision(item, Action.ADD, null, null,
+                    item.importRoom(), item.importTeacher()));
             imported++;
         }
         return new Result(imported, updated, skipped);
