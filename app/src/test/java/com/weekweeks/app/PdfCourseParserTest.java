@@ -231,6 +231,45 @@ public class PdfCourseParserTest {
         assertEncodedCourse("Math", StandardCharsets.UTF_16BE, false, false);
     }
 
+    @Test public void adjacentTitlesNeverBecomePartOfThePreviousTeacher() throws Exception {
+        for (boolean rotated : new boolean[]{false, true}) {
+            for (String marker : new String[]{"", "★", "◇"}) {
+                String matrix = rotated ? "0 1 -1 0 " : "1 0 0 1 ";
+                String[] lines = {"电路实验", "第1-2节 1-4周／9-12周/教室:A/101/教师:甲", "C/C++程序设计", marker,
+                        "第3-4节 1-4周/9-12周/教室:B／102/教师:乙"};
+                StringBuilder content = new StringBuilder("BT /F1 9 Tf ");
+                for (int i = 0; i < lines.length; i++) {
+                    if (lines[i].isEmpty()) continue;
+                    int pos = (i < 2 ? i : i + 5) * 14;
+                    content.append(matrix).append(rotated ? (100 + pos) + " 99.08" : "99.08 " + (600 - pos))
+                            .append(" Tm <").append(utf16Hex(lines[i])).append("> Tj ");
+                }
+                PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(realPdf(objectsWithContent(
+                        content + "ET", null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
+                check(result.courses.size() == 2 && result.issues.isEmpty(), "lost an adjacent course");
+                PdfCourseParser.ParsedCourse first = result.courses.get(0), second = result.courses.get(1);
+                check(first.room.equals("A/101") && first.teacher.equals("甲"), "adjacent title leaked into fields");
+                check(second.name.equals("C/C++程序设计") && second.room.equals("B／102") && second.teacher.equals("乙"),
+                        "literal slash or standalone marker corrupted the title/room");
+                for (PdfCourseParser.ParsedCourse course : result.courses)
+                    check(TimetableRules.sameWeekExpression(course.weeks, "1-4周,9-12周"), "lost a week range");
+            }
+        }
+    }
+
+    @Test public void partialPdfReportsFailuresInsteadOfMergingOrSilentlyTruncating() throws Exception {
+        String content = "BT 1 0 0 1 99.08 600 Tm (Kept) Tj 0 -12 Td (第1节 1-4周/9-12周) Tj "
+                + "0 -30 Td (Bad) Tj 0 -12 Td (第2节 1-4周/31周) Tj "
+                + "0 -30 Td (" + "A".repeat(61) + ") Tj 0 -12 Td (第3节 1-2周) Tj "
+                + "0 -30 Td (Other) Tj 0 -12 Td (第99节 1-2周) Tj ET";
+        TimetableFileParser.Result result = TimetableFileParser.parse(pdfWithStreams(stream(content)),
+                "synthetic.pdf", MAX_PERIODS, MAX_STREAM, MAX_COURSES);
+        check(result.courses.size() == 1 && result.courses.get(0).name.equals("Kept"), "bad rows were imported");
+        check(result.issues.size() == 3 && result.issues.get(PdfCourseParser.Issue.PERIOD) == 1
+                && result.issues.get(PdfCourseParser.Issue.WEEKS) == 1
+                && result.issues.get(PdfCourseParser.Issue.TOO_LONG) == 1, "incomplete failure accounting");
+    }
+
     @Test
     public void separateUtf16CourseStarDoesNotBecomeAmpersand() throws Exception {
         String title = "虚构电路实验";

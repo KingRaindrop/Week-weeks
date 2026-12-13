@@ -55,6 +55,31 @@ final class EventSeries {
         }
         return null;
     }
+    /** Prefer the displayed week, then the earliest visible date. No date means no navigation. */
+    static int visibleDateAfterSave(PersonalEvent event, int displayedMonday) {
+        if (event.repeat == ONCE) return event.showInTimetable ? ScheduleDay.of(event) : 0;
+        int sunday = ScheduleDay.shift(displayedMonday, 6);
+        int inWeek = 0, first = 0;
+        if (event.showInTimetable) {
+            // Seek from the two candidate dates, not through the lifetime of an open-ended series.
+            PersonalEvent normal = normalFrom(event, displayedMonday, false);
+            if (normal != null && ScheduleDay.of(normal) <= sunday) inWeek = ScheduleDay.of(normal);
+            if (inWeek == 0) {
+                normal = normalFrom(event, ScheduleDay.of(event), false);
+                if (normal != null) first = ScheduleDay.of(normal);
+            }
+        }
+        // A moved occurrence can land before the start or after the cutoff. Only its source is bounded.
+        for (Map.Entry<Integer, PersonalEvent> change : event.changes.entrySet()) {
+            PersonalEvent moved = change.getValue();
+            if (moved == null || !moved.showInTimetable || !scheduled(event, change.getKey())) continue;
+            int date = ScheduleDay.of(moved);
+            if (date >= displayedMonday && date <= sunday && (inWeek == 0 || date < inWeek)) inWeek = date;
+            if (first == 0 || date < first) first = date;
+        }
+        return inWeek != 0 ? inWeek : first;
+    }
+
     /** My events lists one row per series, showing the next active occurrence or its latest past one. */
     static PersonalEvent representative(PersonalEvent e,long now) {
         if(e.repeat==ONCE) return e;
@@ -69,6 +94,35 @@ final class EventSeries {
         }
         return next!=null?next:past;
     }
+    /** One row per series. A template with no occurrence is only an edit target, never a dated row. */
+    static final class MineRows {
+        final long now;
+        final List<PersonalEvent> upcoming = new ArrayList<>();
+        final List<PersonalEvent> past = new ArrayList<>();
+        final List<PersonalEvent> cancelled = new ArrayList<>();
+        long nextChangeAt = Long.MAX_VALUE;
+
+        MineRows(List<PersonalEvent> events, long now) {
+            this.now = now;
+            for (PersonalEvent series : events) {
+                PersonalEvent row = representative(series, now);
+                if (row == null) {
+                    cancelled.add(series);
+                    continue;
+                }
+                long end = row.endMillis();
+                if (end <= now) {
+                    past.add(row);
+                    continue;
+                }
+                upcoming.add(row);
+                nextChangeAt = Math.min(nextChangeAt, end);
+                long reminder = row.triggerAtMillis();
+                if (reminder > now) nextChangeAt = Math.min(nextChangeAt, reminder);
+            }
+        }
+    }
+
     static String validate(PersonalEvent e) {
         if(e.repeat<0 || e.repeat>WEEKLY || e.weekdays<0 || e.weekdays>127 || (e.repeat==WEEKLY && e.weekdays==0))
             return UiLang.t("请选择重复的星期", "請選擇重複的星期", "Select at least one weekday");

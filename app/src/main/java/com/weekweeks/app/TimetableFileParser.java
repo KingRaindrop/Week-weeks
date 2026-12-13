@@ -13,11 +13,12 @@ final class TimetableFileParser {
     static final class Result {
         final List<PdfCourseParser.ParsedCourse> courses;
         final String source;
-        final String debugLog;
-        Result(List<PdfCourseParser.ParsedCourse> courses, String source, String debugLog) {
+        final java.util.Map<PdfCourseParser.Issue, Integer> issues;
+        Result(List<PdfCourseParser.ParsedCourse> courses, String source,
+               java.util.Map<PdfCourseParser.Issue, Integer> issues) {
             this.courses = courses;
             this.source = source;
-            this.debugLog = debugLog;
+            this.issues = issues;
         }
     }
 
@@ -25,7 +26,7 @@ final class TimetableFileParser {
         if (bytes == null || bytes.length == 0) throw new ImportException(UiLang.t("课表文件为空", "課表檔案為空", "Timetable file is empty"));
         if (starts(bytes, 0x25, 0x50, 0x44, 0x46)) {
             PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(bytes, maxPeriods, maxStreamBytes, maxCourses);
-            return new Result(result.courses, "PDF", result.debugLog);
+            return new Result(result.courses, "PDF", result.issues);
         }
         String name = filename == null ? "" : filename.toLowerCase(Locale.ROOT);
         if (starts(bytes, 0x50, 0x4b, 0x03, 0x04)) {
@@ -52,7 +53,7 @@ final class TimetableFileParser {
             if (result.errors.size() > 5) message.append(UiLang.t("\n其余错误：", "\n其餘錯誤：", "\nAdditional errors: ")).append(result.errors.size() - 5);
             throw new ImportException(message.toString());
         }
-        return new Result(result.courses, source, "");
+        return new Result(result.courses, source, java.util.Collections.emptyMap());
     }
 
     private static String decode(byte[] bytes) throws ImportException {

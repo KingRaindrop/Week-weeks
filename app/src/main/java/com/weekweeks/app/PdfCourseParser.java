@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -20,13 +19,16 @@ import java.util.regex.Pattern;
 import java.util.zip.InflaterInputStream;
 
 final class PdfCourseParser {
-    static final class ParseResult {
-        final List<ParsedCourse> courses;
-        final String debugLog;
+    enum Issue { PERIOD, WEEKDAY, NAME, WEEKS, TOO_LONG }
 
-        ParseResult(List<ParsedCourse> courses, String debugLog) {
-            this.courses = courses;
-            this.debugLog = debugLog;
+    static final class ParseResult {
+        final List<ParsedCourse> courses = new ArrayList<>();
+        final Map<Issue, Integer> issues = new java.util.EnumMap<>(Issue.class);
+        String debugLog = "";
+
+        private void skip(Issue issue) {
+            Integer count = issues.get(issue);
+            issues.put(issue, count == null ? 1 : count + 1);
         }
     }
 
@@ -91,10 +93,7 @@ final class PdfCourseParser {
 
     static ParseResult parseCourses(byte[] pdfBytes, int maxPeriods, int maxStreamBytes, int maxCourses)
             throws ImportException {
-        StringBuilder debugLog = new StringBuilder();
-        List<PdfTextItem> textItems = extractAllPdfText(pdfBytes, maxStreamBytes, debugLog);
-        List<ParsedCourse> courses = coursesFromPdfItems(textItems, maxPeriods, maxCourses, debugLog);
-        return new ParseResult(courses, debugLog.toString());
+        return coursesFromPdfItems(extractAllPdfText(pdfBytes, maxStreamBytes), maxPeriods, maxCourses);
     }
 
     private static byte[] readWithLimit(InputStream inputStream, int maxBytes, String limitMessage)
@@ -111,16 +110,7 @@ final class PdfCourseParser {
         return output.toByteArray();
     }
 
-    private static String cleanField(String value) {
-        if (value == null) {
-            return "";
-        }
-        String trimmed = value.trim();
-        return trimmed.length() <= MAX_FIELD_LENGTH ? trimmed : trimmed.substring(0, MAX_FIELD_LENGTH);
-    }
-
-
-    private static List<PdfTextItem> extractAllPdfText(byte[] pdfBytes, int maxStreamBytes, StringBuilder debugLog) throws ImportException {
+    private static List<PdfTextItem> extractAllPdfText(byte[] pdfBytes, int maxStreamBytes) throws ImportException {
         if (pdfBytes.length < 8 || pdfBytes[0] != '%' || pdfBytes[1] != 'P' || pdfBytes[2] != 'D' || pdfBytes[3] != 'F') {
             throw new ImportException(UiLang.t("选择的文件不是有效 PDF", "選擇的檔案不是有效的 PDF",
                     "The selected file is not a valid PDF"));
@@ -134,8 +124,6 @@ final class PdfCourseParser {
                 decodedTextChars += parsePdfTextItems(page.content, textItems, page.id,
                         page.fonts, page.imageObjects, maxStreamBytes - decodedTextChars);
             }
-            debugLog.append("PDF pages: ").append(pages.size())
-                    .append(", text items: ").append(textItems.size()).append('\n');
             if (textItems.isEmpty()) throw PdfDocumentStreams.invalid("no text timetable found");
             return textItems;
         }
@@ -143,7 +131,6 @@ final class PdfCourseParser {
         byte[] endStreamToken = "endstream".getBytes(StandardCharsets.ISO_8859_1);
         int searchFrom = 0;
         int parsedBytes = 0;
-        int streamCount = 0;
 
         while (searchFrom < pdfBytes.length) {
             int streamStart = indexOf(pdfBytes, streamToken, searchFrom);
@@ -164,29 +151,11 @@ final class PdfCourseParser {
                     throw new ImportException(UiLang.t("PDF 内容过大，已拒绝导入",
                             "PDF 內容過大，已拒絕匯入", "PDF content is too large to import"));
                 }
-                int beforeCount = textItems.size();
                 decodedTextChars += parsePdfTextItems(stream, textItems, streamStart,
                         java.util.Collections.emptyMap(), java.util.Collections.emptySet(), maxStreamBytes - decodedTextChars);
-                int addedCount = textItems.size() - beforeCount;
-                if (addedCount > 0) {
-                    streamCount++;
-                    debugLog.append(String.format(
-                            Locale.CHINA,
-                            "Stream %d: 添加了 %d 个文本项",
-                            streamCount,
-                            addedCount
-                    )).append('\n');
-                }
             }
             searchFrom = streamEnd + endStreamToken.length;
         }
-
-        debugLog.append(String.format(
-                Locale.CHINA,
-                "总计: 解析了 %d 个stream，提取了 %d 个文本项",
-                streamCount,
-                textItems.size()
-        )).append('\n');
 
         if (textItems.isEmpty()) {
             throw new ImportException(UiLang.t("PDF 中没有可解析的文字课程表",
@@ -330,10 +299,8 @@ final class PdfCourseParser {
         return values;
     }
 
-    private static List<ParsedCourse> coursesFromPdfItems(List<PdfTextItem> items, int maxPeriods, int maxCourses, StringBuilder debugLog) throws ImportException {
-        List<ParsedCourse> parsed = new ArrayList<>();
-        int matchCount = 0;
-        int skipCount = 0;
+    private static ParseResult coursesFromPdfItems(List<PdfTextItem> items, int maxPeriods, int maxCourses) throws ImportException {
+        ParseResult result = new ParseResult();
         Map<Integer, Boolean> rowAxes = inferRowAxes(items, maxPeriods);
         Map<Integer, DayGrid> dayGrids = inferDayGrids(items);
         for (Map.Entry<Integer, DayGrid> entry : dayGrids.entrySet()) {
@@ -348,28 +315,20 @@ final class PdfCourseParser {
                 continue;
             }
 
-            matchCount++;
             boolean rowAxis = Boolean.TRUE.equals(rowAxes.get(item.streamId));
             DayGrid grid = dayGrids.get(item.streamId);
-            debugLog.append(grid == null ? "weekday-grid: legacy-fallback\n" : "weekday-grid: header-calibrated\n");
+            // Only retain the layout diagnostic, never assemble a transcript of the user's timetable.
+            result.debugLog = grid == null ? "weekday-grid: legacy-fallback" : "weekday-grid: header-calibrated";
             if (grid == null && item.requiresDayGrid)
                 throw PdfDocumentStreams.invalid("transformed weekday coordinates require clear weekday headers");
             double dayPosition = rowAxis ? item.y : item.x;
             int day = grid == null ? dayFromX(dayPosition) : grid.dayAt(dayPosition);
-            debugLog.append(String.format(Locale.CHINA, "\n[匹配%d] 文本: %s\n", matchCount, item.text));
-            debugLog.append(String.format(Locale.ROOT, "  位置: x=%.2f, y=%.2f\n", item.x, item.y));
-            debugLog.append(String.format(Locale.CHINA, "  解析: 星期=%d, 节次=%s-%s, 周次=%s\n",
-                day, periodMatch.startPeriod, periodMatch.endPeriod, periodMatch.trailingText));
-
             if (!periodMatch.valid) {
-                debugLog.append("  结果: 节次超出当前设置或范围倒置，跳过\n");
-                skipCount++;
+                result.skip(Issue.PERIOD);
                 continue;
             }
-
             if (day < 0) {
-                debugLog.append("  结果: X坐标不匹配任何星期，跳过\n");
-                skipCount++;
+                result.skip(Issue.WEEKDAY);
                 continue;
             }
 
@@ -378,30 +337,22 @@ final class PdfCourseParser {
             if (name.isEmpty()) {
                 name = courseNameFromPageTail(items, i, rowAxis, rowAxes, block);
             }
-            debugLog.append(String.format(Locale.CHINA, "  课程名: %s\n", name));
-
             if (name.isEmpty()) {
-                debugLog.append("  结果: 课程名称为空，跳过\n");
-                skipCount++;
+                result.skip(Issue.NAME);
                 continue;
             }
-
-            int period = periodMatch.startPeriod;
-            int endPeriod = periodMatch.endPeriod;
-
             ParsedCourse course = new ParsedCourse();
             course.day = day;
-            course.period = period;
-            course.endPeriod = endPeriod;
-            course.name = cleanField(name);
+            course.period = periodMatch.startPeriod;
+            course.endPeriod = periodMatch.endPeriod;
+            course.name = name;
 
             // Re-match the full block so wrapped week ranges and parity survive.
             String rawWeeks = TimetableRules.matchPeriodWeeks(block, maxPeriods).trailingText;
             course.weeks = cleanPdfWeeks(rawWeeks);
             TimetableRules.WeekParseResult weekResult = TimetableRules.parseWeeks(course.weeks);
             if (!weekResult.valid) {
-                debugLog.append("  结果: 上课周格式无法识别，跳过\n");
-                skipCount++;
+                result.skip(Issue.WEEKS);
                 continue;
             }
             // Validate the whole expression before bounding its stored representation.
@@ -411,20 +362,18 @@ final class PdfCourseParser {
                 course.weeks = compactWeeks(weekResult);
             }
 
-            course.room = cleanField(extractPdfField(block, "场地", "場地", "教室", "地点", "地點"));
-            course.teacher = cleanField(extractPdfField(block, "教师", "教師", "老师", "老師", "授课教师", "授課教師", "任课教师", "任課教師"));
-
-            if (!course.name.isEmpty()) {
-                if (parsed.size() >= maxCourses) throw PdfDocumentStreams.invalid("course count exceeds import limit");
-                parsed.add(course);
-                debugLog.append(String.format(Locale.CHINA, "  结果: 成功添加 - %s (%s 第%d-%d节 %s)\n",
-                    course.name, DAYS[course.day], course.period, course.endPeriod, course.weeks));
+            course.room = extractPdfField(block, "场地", "場地", "教室", "地点", "地點");
+            course.teacher = extractPdfField(block, "教师", "教師", "老师", "老師", "授课教师", "授課教師", "任课教师", "任課教師");
+            // Truncation can turn distinct names into a metadata update on the wrong course.
+            if (name.length() > MAX_FIELD_LENGTH || course.room.length() > MAX_FIELD_LENGTH
+                    || course.teacher.length() > MAX_FIELD_LENGTH) {
+                result.skip(Issue.TOO_LONG);
+                continue;
             }
+            if (result.courses.size() >= maxCourses) throw PdfDocumentStreams.invalid("course count exceeds import limit");
+            result.courses.add(course);
         }
-
-        debugLog.append(String.format(Locale.CHINA, "\n总结: 匹配到%d个，成功%d个，跳过%d个\n", matchCount, parsed.size(), skipCount));
-
-        return parsed;
+        return result;
     }
 
     private static String compactWeeks(TimetableRules.WeekParseResult parsed) {
@@ -445,7 +394,9 @@ final class PdfCourseParser {
         if (rawWeeks == null) {
             return "";
         }
-        String cleaned = TimetableRules.scheduleNotation(rawWeeks).replace('週', '周').replace('單', '单')
+        Matcher label = PDF_LABEL.matcher(rawWeeks);
+        if (label.find()) rawWeeks = rawWeeks.substring(0, label.start());
+        String cleaned = TimetableRules.scheduleNotation(rawWeeks).replace('／', '/').replace('週', '周').replace('單', '单')
                 .replace('雙', '双').replace('：', ':').replaceFirst("^[\\uff09)\\s:\\uff1a]+", "").trim();
         return cleaned
                 .replaceAll("\\s*及?\\s*\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}", "")
@@ -458,25 +409,11 @@ final class PdfCourseParser {
 
     private static String courseNameBefore(List<PdfTextItem> items, int endIndex,
             PdfTextItem metadata, boolean rowAxis, boolean sameStreamOnly) {
-        List<String> parts = new ArrayList<>();
-        for (int i = endIndex - 1; i >= 0; i--) {
-            PdfTextItem previous = items.get(i);
-            if (sameStreamOnly && previous.streamId != metadata.streamId) {
-                break;
-            }
-            if (!sameCourseAxis(previous, metadata, rowAxis)) {
-                // 课程可能跨 PDF 分页：课程名留在上一页底部，节次信息出现在下一页顶部，
-                // 中间会夹杂其他列的文本，跳过它们继续沿同一列/行回溯。
-                continue;
-            }
-            if (!looksLikeCourseNameLine(previous.text)) {
-                break;
-            }
-            parts.add(0, previous.text);
-        }
+        int first = titleStart(items, endIndex, metadata, rowAxis, sameStreamOnly);
         StringBuilder name = new StringBuilder();
-        for (String part : parts) {
-            name.append(part);
+        for (int i = first; i < endIndex; i++) {
+            PdfTextItem part = items.get(i);
+            if (sameCourseAxis(part, metadata, rowAxis)) name.append(part.text);
         }
         String result = name.toString()
                 .replace("★", "")
@@ -537,36 +474,63 @@ final class PdfCourseParser {
         return recovered;
     }
 
+    // The same boundary is used in both directions: no item that belongs to the next
+    // title may also be appended to the previous room/teacher. Ignore other columns.
+    private static int titleStart(List<PdfTextItem> items, int end, PdfTextItem metadata,
+                                  boolean rowAxis, boolean sameStreamOnly) {
+        int first = end;
+        double lineStep = 0;
+        PdfTextItem following = metadata;
+        for (int i = end - 1; i >= 0; i--) {
+            PdfTextItem part = items.get(i);
+            if (sameStreamOnly && part.streamId != metadata.streamId) break;
+            if (!sameCourseAxis(part, metadata, rowAxis)) continue;
+            if (!looksLikeCourseNameLine(part.text)) break;
+            double gap = Math.abs(rowAxis ? following.x - part.x : following.y - part.y);
+            // A larger inter-cell gap separates a wrapped value above from the title below.
+            if (first < end && lineStep > 0 && gap > lineStep * 1.8 && part.streamId == following.streamId) break;
+            if (gap > 0 && part.streamId == following.streamId) lineStep = gap;
+            first = i;
+            following = part;
+        }
+        return first;
+    }
+
     private static String courseBlockAfter(List<PdfTextItem> items, int metadataIndex, boolean rowAxis) {
         PdfTextItem metadata = items.get(metadataIndex);
-        StringBuilder block = new StringBuilder();
-        for (int i = metadataIndex; i < items.size(); i++) {
-            PdfTextItem current = items.get(i);
-            if (current.streamId != metadata.streamId) {
+        int end = metadataIndex + 1;
+        for (; end < items.size(); end++) {
+            PdfTextItem part = items.get(end);
+            if (part.streamId != metadata.streamId) break;
+            if (!sameCourseAxis(part, metadata, rowAxis)) continue;
+            if (TimetableRules.matchPeriodWeeks(part.text, 99).matched) {
+                end = titleStart(items, end, part, rowAxis, true);
                 break;
             }
-            if (!sameCourseAxis(current, metadata, rowAxis)) {
-                continue;
-            }
-            if (i > metadataIndex && (startsNewCourseTitle(current.text)
-                    || TimetableRules.matchPeriodWeeks(current.text, 99).matched)) {
+            if (startsNewCourseTitle(part.text)) {
+                // A separate star may follow the title instead of being painted with it.
+                end = titleStart(items, end, part, rowAxis, true);
                 break;
             }
-            if (i > metadataIndex && block.indexOf("/") < 0 && block.indexOf("／") < 0
-                    && looksLikeCourseNameLine(current.text)
-                    && !TimetableRules.scheduleNotation(current.text).matches("[0-9\\s周週单双單雙()（）,，;；、及和~～—–至到\\-]+")) {
-                break;
-            }
-            block.append(current.text);
+        }
+        StringBuilder block = new StringBuilder(metadata.text);
+        for (int i = metadataIndex + 1; i < end; i++) {
+            PdfTextItem part = items.get(i);
+            if (!sameCourseAxis(part, metadata, rowAxis)) continue;
+            if (block.indexOf("/") < 0 && block.indexOf("／") < 0 && looksLikeCourseNameLine(part.text)) break;
+            block.append(part.text);
         }
         return block.toString();
     }
+
+    private static final Pattern WEEK_FRAGMENT = Pattern.compile("[0-9\\s周週单双單雙()（）,，;；、/／及和~～—–至到\\-]+");
 
     private static boolean looksLikeCourseNameLine(String text) {
         String value = text.trim();
         return !value.isEmpty()
                 && weekdayHeader(value) < 0
-                && !value.contains("/") && !value.contains("／")
+                && !PDF_LABEL.matcher(value).find()
+                && !WEEK_FRAGMENT.matcher(TimetableRules.scheduleNotation(value)).matches()
                 && !value.startsWith(":")
                 && !value.startsWith("：")
                 && !value.matches("^(?:学分|學分|分|教学班|教學班|考核方式)[:：].*")
@@ -574,7 +538,6 @@ final class PdfCourseParser {
                 && !value.contains("节）")
                 && !TimetableRules.matchPeriodWeeks(value, 99).matched
                 && !value.matches("周[一二三四五六日].*") // 排除以"周X"开头的行
-                && !value.matches("\\d+")
                 && !value.startsWith("打印时间")
                 && !value.startsWith(": 体育课");
     }

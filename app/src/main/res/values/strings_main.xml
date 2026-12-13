@@ -97,7 +97,7 @@
     <string name="main_max_periods">最多只能设置 %1$d 节</string>
     <string name="main_min_one_period">至少需要保留 1 节课</string>
     <string name="main_more_errors">… 另有 %1$d 处</string>
-    <string name="main_need_more_periods_message">%1$s 中识别到 %2$d 条课程安排，包含第 %3$d 节，但当前仅设置了 %4$d 节。为避免晚课丢失或提醒时间错误，本次尚未导入任何课程。\n\n请在节次设置中补充到至少 %3$d 节，并填写学校实际时间，然后重新导入。</string>
+    <string name="main_need_more_periods_message">%1$s 已选 %2$d 条，最晚到第 %3$d 节，当前仅设置 %4$d 节。请补充节次，或修改、取消勾选相应课程。</string>
     <string name="main_need_more_periods_title">请先补充节次时间</string>
     <string name="main_next_class">下一节课</string>
     <string name="main_next_week">下一周</string>
@@ -119,7 +119,7 @@
     <string name="main_pastel_msg_default">课程与个人安排请查看日程列表</string>
     <string name="main_pastel_msg_outside">学期外 · 可查看和添加个人日程</string>
     <string name="main_pastel_msg_preview">正在查看其他周；编辑会修改实际课表</string>
-    <string name="main_pdf_import_failed">文件导入失败: %1$s</string>
+    <string name="main_pdf_import_failed">无法解析课表。请检查文件，或尝试导入 XLSX、CSV 格式的课表。</string>
     <string name="main_pdf_permission_lost">文件读取权限已失效，请重新选择文件</string>
     <string name="main_pdf_too_large">课表文件超过 5MB，已拒绝导入</string>
     <string name="main_pdf_unreadable">无法读取课表文件</string>
@@ -142,14 +142,12 @@
     <string name="main_precision_inexact">可能受系统节电策略延迟</string>
     <string name="main_prev_week">上一周</string>
     <string name="main_preview_chip">预览模式 · 点按回到本周</string>
-    <string name="main_preview_courses">【课程预览】</string>
-    <string name="main_preview_days">【课程分布】</string>
+    <string name="main_preview_days">按星期统计勾选项</string>
     <string name="main_preview_item">"%1$d. %2$s\n   %3$s 第%4$d-%5$d节 %6$s\n"</string>
-    <string name="main_preview_parsed">成功解析: %1$d 门课程</string>
+    <string name="main_preview_parsed">已识别 %1$d 条 · %2$s</string>
     <string name="main_preview_per_day">"%1$s: %2$d门  "</string>
     <string name="main_preview_per_period">"第%1$d节: %2$d次  "</string>
-    <string name="main_preview_periods">【节次分布】</string>
-    <string name="main_preview_stats">【解析统计】</string>
+    <string name="main_preview_periods">按节次统计勾选项</string>
     <string name="main_randomize_button">随机配色</string>
     <string name="main_randomize_colors">一键随机配色</string>
     <string name="main_randomize_message" formatted="false">将重新分配当前课表全部课程的颜色，覆盖手动选色。同名课程保持同色，使用12种精选配色，每轮用完前不重复，超过12门时循环分配；手动选色仍保留42色。已上完课程在亮色模式保留原色，以30%背景不透明度的效果淡化，文字保持清晰；暗色模式保持轻度淡化。课程时间和其他信息不会改变。</string>

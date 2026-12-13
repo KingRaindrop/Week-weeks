@@ -29,7 +29,8 @@ final class CourseColorRules {
         return selected;
     }
 
-    static boolean synchronize(List<? extends Item> items) {
+    /** Detached index for a single merge, with the same muted-color preference as findColor. */
+    static Map<String, Integer> colorsByName(List<? extends Item> items) {
         Map<String, Integer> colors = new LinkedHashMap<>();
         for (Item item : items) {
             String key = TimetableRules.normalizedCourseText(item.colorName());
@@ -39,6 +40,11 @@ final class CourseColorRules {
                 colors.put(key, item.colorValue());
             }
         }
+        return colors;
+    }
+
+    static boolean synchronize(List<? extends Item> items) {
+        Map<String, Integer> colors = colorsByName(items);
         boolean changed = false;
         for (Item item : items) {
             if (item.temporaryColor()) continue;

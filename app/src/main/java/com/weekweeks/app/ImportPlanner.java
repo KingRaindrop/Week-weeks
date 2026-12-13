@@ -2,7 +2,9 @@ package com.weekweeks.app;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Android-free merge rules for a reviewed timetable import. Callers persist the staged candidate copy. */
 final class ImportPlanner {
@@ -104,10 +106,22 @@ final class ImportPlanner {
 
     static <T extends Item> List<Conflict<T>> conflicts(Plan<T> plan, ConflictMatcher<T> matcher) {
         List<Conflict<T>> result = new ArrayList<>();
-        for (int i = plan.originalCount; i < plan.candidate.size(); i++) {
-            collectConflicts(result, plan.candidate.get(i), plan.candidate.subList(0, i), matcher);
-        }
+        visitConflicts(plan, matcher, (incoming, existing, match) -> result.add(new Conflict<>(match, incoming)));
         return result;
+    }
+
+    interface ConflictVisitor<T extends Item> { void hit(T incoming, T existing, T match); }
+
+    /** Visit pairs without materializing an O(n²) list. Keep the template identity even for moved lessons. */
+    static <T extends Item> void visitConflicts(Plan<T> plan, ConflictMatcher<T> matcher, ConflictVisitor<T> visitor) {
+        for (int i = plan.originalCount; i < plan.candidate.size(); i++) {
+            T incoming = plan.candidate.get(i);
+            for (int j = 0; j < i; j++) {
+                T existing = plan.candidate.get(j);
+                T match = matcher.overlap(incoming, existing);
+                if (match != null) visitor.hit(incoming, existing, match);
+            }
+        }
     }
 
     /** Template-only preview for callers that need no staged changes. */
@@ -115,10 +129,12 @@ final class ImportPlanner {
                                                        int maxCourses, int maxFieldLength) {
         List<T> staged = new ArrayList<>(existing);
         List<Conflict<T>> result = new ArrayList<>();
+        Matches<T> matches = new Matches<>(staged, maxFieldLength);
         for (T incoming : parsed) {
-            if (findMatch(staged, incoming, maxFieldLength) != null || staged.size() >= maxCourses) continue;
+            if (matches.find(incoming) != null || staged.size() >= maxCourses) continue;
             collectConflicts(result, incoming, staged, ImportPlanner::templateOverlap);
             staged.add(incoming);
+            matches.add(incoming);
         }
         return result;
     }
@@ -153,9 +169,10 @@ final class ImportPlanner {
         int imported = 0;
         int updated = 0;
         List<Skip> skipped = new ArrayList<>();
+        Matches<T> matches = new Matches<>(candidate, maxFieldLength);
         for (T item : parsed) {
             // Existing rows do not consume capacity: allow updates and accurate duplicate reasons at the limit.
-            T existing = findMatch(candidate, item, maxFieldLength);
+            T existing = matches.find(item);
             if (existing != null) {
                 String room = importedOrSaved(item.importRoom(), existing.importRoom());
                 String teacher = importedOrSaved(item.importTeacher(), existing.importTeacher());
@@ -179,6 +196,7 @@ final class ImportPlanner {
             }
             if (preparer != null) preparer.prepare(item, candidate, imported + updated + skipped.size());
             candidate.add(item);
+            matches.add(item);
             if (decisions != null) decisions.add(new Decision(item, Action.ADD, null, null,
                     item.importRoom(), item.importTeacher()));
             imported++;
@@ -190,17 +208,31 @@ final class ImportPlanner {
         return incoming == null || incoming.trim().isEmpty() ? saved : incoming;
     }
 
-    static <T extends Item> T findMatch(List<T> source, Item draft, int maxFieldLength) {
-        for (T item : source) {
-            if (item.importDay() == draft.importDay()
-                    && item.importStart() == draft.importStart()
-                    && item.importEnd() == draft.importEnd()
-                    && sameText(item.importName(), draft.importName(), maxFieldLength)
-                    && TimetableRules.sameWeekExpression(item.importWeeks(), draft.importWeeks())) {
-                return item;
-            }
+    /** Day, periods, weeks and name are immutable throughout a merge; room/teacher updates need no reindex. */
+    private static final class Matches<T extends Item> {
+        private final Map<String, T> first = new HashMap<>();
+        private final Map<String, Long> weekKeys = new HashMap<>();
+        private final int maxLength;
+
+        Matches(List<T> saved, int maxLength) {
+            this.maxLength = maxLength;
+            for (T item : saved) add(item);
         }
-        return null;
+        T find(T item) { return first.get(key(item)); }
+        void add(T item) {
+            String key = key(item);
+            // An invalid week expression must not even match itself. Keep the first existing duplicate.
+            if (key != null && !first.containsKey(key)) first.put(key, item);
+        }
+        private String key(T item) {
+            String expression = item.importWeeks();
+            Long weeks = weekKeys.get(expression);
+            if (weeks == null) weekKeys.put(expression, weeks = TimetableRules.weekKey(expression));
+            if (weeks < 0) return null;
+            // Only the final component is user text; delimiters in a course title are unambiguous.
+            return item.importDay() + ":" + item.importStart() + ":" + item.importEnd() + ":" + weeks + ":"
+                    + TimetableRules.normalizedCourseText(clean(item.importName(), maxLength));
+        }
     }
 
     static boolean sameText(String left, String right, int maxFieldLength) {

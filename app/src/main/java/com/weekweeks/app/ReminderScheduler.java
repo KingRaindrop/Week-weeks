@@ -163,9 +163,20 @@ final class ReminderScheduler {
         Set<Integer> usedCodes = new HashSet<>();
         for (Entry old : previous.entries) {
             Entry candidate = newBySource.get(old.sourceKey);
-            if (!readable(old, coursesReadable, eventsReadable)
-                    || (candidate != null && oldBySource.get(old.sourceKey) == old && old.sameRule(candidate))) {
-                retained.add(old);
+            Entry keep = null;
+            if (!readable(old, coursesReadable, eventsReadable)) {
+                keep = old;
+            } else if (candidate != null && oldBySource.get(old.sourceKey) == old) {
+                if (old.sameRule(candidate)) {
+                    keep = old;
+                } else if (old.samePendingOccurrence(candidate, now) && hasPendingAlarm(context, old)) {
+                    // The queued broadcast belongs to the same occurrence. Keep its identity and
+                    // watermark, but continue from the newly edited exclusions after delivery.
+                    keep = candidate.withStateOf(old);
+                }
+            }
+            if (keep != null) {
+                retained.add(keep);
                 usedCodes.add(old.requestCode);
                 if (candidate != null) matched.add(candidate);
             } else {
@@ -269,7 +280,7 @@ final class ReminderScheduler {
         for (Entry old : oldEntries) {
             Entry match = matches.get(old);
             if (match != null && !ambiguous.contains(match.sourceKey)) {
-                annotated.add(match.assigned(old.requestCode, old.generation).delivered(old.lastDeliveredAt));
+                annotated.add(match.withStateOf(old));
                 changed = true;
             } else {
                 annotated.add(old);
@@ -347,14 +358,18 @@ final class ReminderScheduler {
                     : ReminderDiagnosticRules.Code.RECEIVE_INVALID);
             return false;
         }
-        if (entry.nextAfter(deliveredAt - 1) != deliveredAt) {
+        if ((entry.pendingTriggerAt > 0L && entry.pendingTriggerAt != deliveredAt)
+                || entry.nextAfter(deliveredAt - 1) != deliveredAt) {
             ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_INVALID);
             return false;
         }
-        boolean deliveryRecorded = saveSchedule(context, current.delivered(entry, deliveredAt));
+        Entry continuation = entry.delivered(deliveredAt);
+        ScheduleData consumed = current.replacing(entry, continuation);
+        boolean deliveryRecorded = saveSchedule(context, consumed);
         ReminderDiagnostics.recordReceive(context, ReminderDiagnosticRules.Code.RECEIVE_ACCEPTED);
-        ReminderDiagnosticRules.Code submitted = scheduleFirstFuture(context, entry,
+        ReminderDiagnosticRules.Code submitted = scheduleFirstFuture(context, continuation,
                 Math.max(System.currentTimeMillis(), deliveredAt));
+        if (continuation.triggerChanged && !saveSchedule(context, consumed)) deliveryRecorded = false;
         // Do not drop a valid current reminder if receipt persistence fails, or let a successful
         // continuation hide a failed receipt or another entry's failed alarm submission.
         if (!deliveryRecorded) {
@@ -425,6 +440,14 @@ final class ReminderScheduler {
                 PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static boolean hasPendingAlarm(Context context, Entry entry) {
+        try {
+            return findPendingAlarm(context, entry) != null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     private static void cancelEntries(Context context, List<Entry> entries) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         for (Entry entry : entries) {
@@ -439,6 +462,12 @@ final class ReminderScheduler {
     private static ReminderDiagnosticRules.Code scheduleFirstFuture(Context context, Entry entry, long afterMillis) {
         long triggerAt = entry.nextAfter(afterMillis);
         if (triggerAt <= 0L) return ReminderDiagnosticRules.Code.NO_FUTURE;
+        ReminderDiagnosticRules.Code result = submitAlarm(context, entry, triggerAt);
+        if (ReminderDiagnosticRules.scheduleSucceeded(result)) entry.submitted(triggerAt);
+        return result;
+    }
+
+    private static ReminderDiagnosticRules.Code submitAlarm(Context context, Entry entry, long triggerAt) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return ReminderDiagnosticRules.Code.ALARM_UNAVAILABLE;
         PendingIntent pendingIntent = null;
@@ -506,6 +535,12 @@ final class ReminderScheduler {
 
     private static void recordFullSubmission(Context context, ScheduleData schedule,
             ReminderDiagnosticRules.Code result, long submittedAt) {
+        // Batch the exact per-series triggers into one encrypted write. This also covers
+        // boot/permission restores and recovery of a missing token during an ordinary edit.
+        if (schedule.hasNewTriggers() && !saveSchedule(context, schedule)) {
+            recordSubmissionResult(context, ReminderDiagnosticRules.Code.STORE_FAILED);
+            return;
+        }
         recordSubmissionResult(context, result);
         if (schedule.sourceFingerprint == null || !ReminderDiagnosticRules.scheduleSucceeded(result)) return;
         // A security race may have fallen back to inexact even while the capability query says true.
@@ -594,6 +629,10 @@ final class ReminderScheduler {
         final String sourceKey; // null for plans written before source identities were stored
         final long generation; // an unchanged entry can outlive multiple plan revisions
         final long lastDeliveredAt; // only occurrences after this instant may deliver again
+        // A repeat rule alone cannot identify a delayed occurrence. Zero means unknown (legacy)
+        // or consumed; only a successful AlarmManager submission supplies a new trigger.
+        private long pendingTriggerAt;
+        private boolean triggerChanged;
 
         Entry(int requestCode, String name, String time, String room, int leadMinutes, long[] triggerTimes) {
             this(requestCode, name, time, room, leadMinutes, triggerTimes, KIND_COURSE);
@@ -628,8 +667,22 @@ final class ReminderScheduler {
             return new Entry(code, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, generation, 0L);
         }
 
+        Entry withStateOf(Entry old) {
+            Entry updated = new Entry(old.requestCode, name, time, room, leadMinutes, triggerTimes, kind,
+                    repeatAlarm, sourceKey, old.generation, old.lastDeliveredAt);
+            updated.pendingTriggerAt = old.pendingTriggerAt;
+            return updated;
+        }
+
         Entry delivered(long at) {
             return new Entry(requestCode, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, generation, at);
+        }
+
+        void submitted(long at) {
+            if (repeatAlarm != null && at != pendingTriggerAt) {
+                pendingTriggerAt = at;
+                triggerChanged = true;
+            }
         }
 
         long nextAfter(long after) {
@@ -652,13 +705,28 @@ final class ReminderScheduler {
             return true;
         }
 
+        boolean samePendingOccurrence(Entry other, long now) {
+            if (repeatAlarm == null || !KIND_EVENT.equals(kind) || pendingTriggerAt <= lastDeliveredAt
+                    || !samePayloadAndBaseRule(other) || !Arrays.equals(triggerTimes, other.triggerTimes)) return false;
+            // Match the actual trigger (which may be on a different day from the event), not
+            // today's date. Restoring an earlier future occurrence must preempt a later alarm.
+            return nextAfter(pendingTriggerAt - 1L) == pendingTriggerAt
+                    && other.nextAfter(pendingTriggerAt - 1L) == pendingTriggerAt
+                    && (pendingTriggerAt <= now || other.nextAfter(Math.max(now, lastDeliveredAt)) == pendingTriggerAt);
+        }
+
         private boolean samePayloadAndRepeat(Entry other) {
+            return samePayloadAndBaseRule(other)
+                    && (repeatAlarm == null || repeatAlarm.excluded.equals(other.repeatAlarm.excluded));
+        }
+
+        private boolean samePayloadAndBaseRule(Entry other) {
             if (!kind.equals(other.kind) || !name.equals(other.name) || !time.equals(other.time)
                     || !room.equals(other.room) || leadMinutes != other.leadMinutes) return false;
             RepeatAlarm a = repeatAlarm, b = other.repeatAlarm;
             if (a == null || b == null) return a == b;
             return a.start == b.start && a.until == b.until && a.mask == b.mask && a.minute == b.minute
-                    && a.endMinute == b.endMinute && a.excluded.equals(b.excluded);
+                    && a.endMinute == b.endMinute;
         }
 
         Intent toIntent(Context context) {
@@ -684,6 +752,7 @@ final class ReminderScheduler {
             if (sourceKey != null) object.put("sourceKey", sourceKey);
             if (generation != planGeneration) object.put("generation", generation);
             if (lastDeliveredAt > 0L) object.put("lastDeliveredAt", lastDeliveredAt);
+            if (pendingTriggerAt > 0L) object.put("pendingTriggerAt", pendingTriggerAt);
             JSONArray times = new JSONArray();
             for (long triggerTime : triggerTimes) {
                 times.put(triggerTime);
@@ -705,7 +774,7 @@ final class ReminderScheduler {
             for (int i = 0; i < times.length(); i++) {
                 triggerTimes[i] = times.optLong(i, -1L);
             }
-            return new Entry(
+            Entry entry = new Entry(
                     object.optInt("requestCode", 0),
                     object.optString("name", ""),
                     object.optString("time", ""),
@@ -716,6 +785,8 @@ final class ReminderScheduler {
                     object.optString("sourceKey", null), object.optLong("generation", planGeneration),
                     object.optLong("lastDeliveredAt", 0L)
             );
+            if (entry.repeatAlarm != null) entry.pendingTriggerAt = object.optLong("pendingTriggerAt", 0L);
+            return entry;
         }
 
     }
@@ -762,9 +833,14 @@ final class ReminderScheduler {
             this.readableSources = readableSources;
         }
 
-        ScheduleData delivered(Entry entry, long at) {
+        boolean hasNewTriggers() {
+            for (Entry entry : entries) if (entry.triggerChanged) return true;
+            return false;
+        }
+
+        ScheduleData replacing(Entry entry, Entry replacement) {
             List<Entry> updated = new ArrayList<>(entries);
-            updated.set(updated.indexOf(entry), entry.delivered(at));
+            updated.set(updated.indexOf(entry), replacement);
             return new ScheduleData(generation, updated, sourceFingerprint, readableSources);
         }
 

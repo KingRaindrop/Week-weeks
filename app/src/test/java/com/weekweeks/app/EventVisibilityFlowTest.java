@@ -25,7 +25,9 @@ public class EventVisibilityFlowTest {
         String activity = source("MainActivity");
         String binding = activity.substring(activity.indexOf("private void bindPastelEvents("),
                 activity.indexOf("private void showPersonalEventDetail("));
-        assertTrue(binding.contains("if (!displayMode.showsEvents() || !e.showInTimetable) continue;"));
+        int modeCheck = binding.indexOf("if (displayMode.showsEvents())");
+        assertTrue(modeCheck >= 0 && modeCheck < binding.indexOf("EventSeries.between("));
+        assertTrue(binding.contains("if (!e.showInTimetable) continue;"));
         assertTrue(binding.contains("refreshMinePage();"));
         String mine = activity.substring(activity.indexOf("private void refreshMinePage("),
                 activity.indexOf("private String cleanField("));

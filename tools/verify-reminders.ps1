@@ -392,6 +392,117 @@ public final class ReminderRegressionTest {
         "boot skips consumed one-shots and restores the next recurring occurrence with its own generation");
   deliver(cold,alarm(c,repeatCode));check(c.notifications.count==3,"restored subsequent recurring alarm can deliver");
  }
+ private static Context queueSeries(PersonalEvent series,long after){
+  Context c=new Context();c.alarms.allowed=false;
+  edit(c,List.of(),List.of(series),after,null,true,true);
+  c.prefs.edit().putString("test_source","edited-series").commit();
+  return c;
+ }
+ private static void seriesExceptionChecks(){
+  int today=ScheduleDay.at(System.currentTimeMillis());
+  int mon=ScheduleDay.shift(today,14-ScheduleDay.weekday(today)),tue=ScheduleDay.shift(mon,1),wed=ScheduleDay.shift(mon,2);
+  long due=ScheduleDay.time(mon,590),tuesday=ScheduleDay.time(tue,590),wednesday=ScheduleDay.time(wed,590);
+  PersonalEvent series=eventModel(42,"Daily",ScheduleDay.time(mon,600));
+  series.repeat=EventSeries.DAILY;series.remindMinutes=10;series.until=wed;
+  int code=ReminderPlanBuilder.eventRequestCode(series);
+  for(String change:List.of("cancel","move","cancel last")){
+   PersonalEvent original=series.copy();if(change.equals("cancel last"))original.until=tue;
+   Context c=queueSeries(original,due-1);Intent held=alarm(c,code);
+   PersonalEvent edited=original.copy(),moved=null;
+   if(change.equals("move")){
+    moved=EventSeries.occurrence(original,tue);ScheduleDay.set(moved,wed);moved.startMinutes=660;moved.title="Moved";
+   }
+   edited.changes.put(tue,moved);
+   edit(new Context(c),List.of(),List.of(edited),due+1,null,true,true);
+   check(c.alarms.pending.containsKey(code)&&alarm(c,code)==held&&c.alarms.times.get(code)==due,
+         "future exception keeps Monday's already-due system token: "+change);
+   check(c.alarms.fallbackCalls==(moved==null?1:2)&&!c.alarms.times.containsValue(tuesday),
+         "only the independent override may be newly submitted: "+change);
+   if(moved!=null)check(c.alarms.times.containsValue(moved.triggerAtMillis()),"moved exception has its own trigger");
+   Context cold=new Context(c);refresh(cold,ReminderPlanBuilder.buildForMatching(List.of(),List.of(edited),null),true,true);
+   check(alarm(c,code)==held,"foreground reload preserves the matching token: "+change);
+   int before=c.alarms.fallbackCalls;
+   deliver(cold,held);deliver(new Context(cold),held);
+   check(c.notifications.count==1&&"Daily".equals(c.notifications.last.title),"retained Monday notifies exactly once: "+change);
+   if(original.until==tue)check(c.alarms.fallbackCalls==before,"retained final occurrence does not need a successor");
+   else check(c.alarms.fallbackCalls==before+1&&c.alarms.times.get(code)==wednesday,
+         "retained delivery continues using the new Tuesday exclusion: "+change);
+  }
+  // The armed occurrence can be a continuation rather than the series start.
+  Context c=queueSeries(series,due-1);Intent monday=alarm(c,code);deliver(c,monday);
+  Intent held=alarm(c,code);PersonalEvent edited=series.copy();edited.changes.put(wed,null);
+  edit(c,List.of(),List.of(edited),tuesday+1,null,true,true);
+  check(c.alarms.pending.containsKey(code)&&alarm(c,code)==held,"continuation retains its own Tuesday trigger");
+  deliver(c,monday);check(c.notifications.count==1,"adopting exceptions preserves the consumed-occurrence watermark");
+  deliver(c,held);check(c.notifications.count==2&&c.alarms.fallbackCalls==2,"Tuesday remains the last valid occurrence");
+
+  // Restoring an earlier future occurrence must not leave Wednesday ahead of Tuesday in the queue.
+  PersonalEvent skipped=series.copy();skipped.changes.put(tue,null);
+  c=queueSeries(skipped,due+1);Intent later=alarm(c,code);
+  edit(c,List.of(),List.of(series),due+2,null,true,true);
+  check(c.alarms.times.get(code)==tuesday&&alarm(c,code)!=later,"an earlier reinstated future trigger preempts the old one");
+  deliver(c,later);check(c.notifications.count==0,"superseded Wednesday generation is rejected");
+
+  // A lead can fall on the preceding local day. A different, still-valid trigger from the
+  // same rule is not the one the system submitted and must not advance the chain.
+  PersonalEvent midnight=series.copy();midnight.startMinutes=5;long early=midnight.triggerAtMillis();
+  c=queueSeries(midnight,early-1);held=alarm(c,code);edited=midnight.copy();edited.changes.put(tue,null);
+  edit(c,List.of(),List.of(edited),early,null,true,true);
+  check(alarm(c,code)==held,"match a cross-midnight trigger at the exact edit cutoff");
+  Intent wrong=new Intent().putExtra(ReminderScheduler.EXTRA_REQUEST_CODE,code)
+          .putExtra(ReminderScheduler.EXTRA_GENERATION,held.getLongExtra(ReminderScheduler.EXTRA_GENERATION,-1))
+          .putExtra(ReminderScheduler.EXTRA_TRIGGER_AT,ScheduleDay.time(wed,5)-600_000L);
+  deliver(c,wrong);check(c.notifications.count==0&&alarm(c,code)==held,"another eligible date cannot impersonate the queued trigger");
+  deliver(c,held);check(c.notifications.count==1&&c.alarms.times.get(code)==ScheduleDay.time(wed,5)-600_000L,
+        "cross-midnight continuation applies exclusions to occurrence dates");
+
+  // Removing the optional receipt field simulates a pre-upgrade encrypted snapshot.
+  for(String mode:List.of("unchanged","changed","restored")){
+   c=queueSeries(series,due-1);held=alarm(c,code);
+   JSONObject plan=new JSONObject(c.prefs.getString(PLAN,null));
+   plan.optJSONArray("entries").optJSONObject(0).put("pendingTriggerAt",null);
+   c.prefs.edit().putString(PLAN,plan.toString()).commit();
+   if(mode.equals("restored")){
+    PendingIntent.simulateForceStop(c);boot(c,Intent.ACTION_BOOT_COMPLETED);held=alarm(c,code);
+   }
+   edited=series.copy();if(!mode.equals("unchanged"))edited.changes.put(tue,null);
+   edit(c,List.of(),List.of(edited),due+1,null,true,true);
+   deliver(c,held);
+   if(mode.equals("changed"))check(c.notifications.count==0&&c.alarms.times.get(code)==wednesday,
+          "unknown pre-upgrade trigger is not guessed across changed exceptions");
+   else check(c.notifications.count==1&&c.alarms.times.get(code)==(mode.equals("restored")?wednesday:tuesday),
+          "legacy rules remain usable and boot captures a fresh trigger: "+mode);
+  }
+
+  c=queueSeries(series,due-1);held=alarm(c,code);String before=c.prefs.getString(PLAN,null);
+  c.prefs.failedCommits=1;edited=series.copy();edited.changes.put(tue,null);
+  edit(c,List.of(),List.of(edited),due+1,null,true,true);
+  check(before.equals(c.prefs.getString(PLAN,null))&&alarm(c,code)==held,"failed exception edit keeps old snapshot and token");
+  deliver(c,held);check(c.notifications.count==1&&c.alarms.times.get(code)==tuesday,"rolled-back edit keeps the old continuation");
+
+  c=queueSeries(series,due-1);PendingIntent.simulateForceStop(c);
+  edit(c,List.of(),List.of(series),due+1,null,true,true);held=alarm(c,code);
+  check(c.alarms.times.get(code)==tuesday,"a missing system token is rearmed only in the future");
+  edited=series.copy();edited.changes.put(wed,null);
+  edit(c,List.of(),List.of(edited),tuesday+1,null,true,true);
+  check(c.alarms.pending.containsKey(code)&&alarm(c,code)==held,"recovery records the actual rearmed trigger for the next edit");
+  deliver(c,held);check(c.notifications.count==1,"a recovered and subsequently retained occurrence remains valid");
+
+  for(String change:List.of("cancel current","move current","payload","lost token","ambiguous source","base rule")){
+   c=queueSeries(series,due-1);held=alarm(c,code);edited=series.copy();
+   if(change.equals("cancel current"))edited.changes.put(mon,null);
+   else if(change.equals("move current")){
+    PersonalEvent moved=EventSeries.occurrence(series,mon);moved.startMinutes=720;edited.changes.put(mon,moved);
+   }else edited.changes.put(tue,null);
+   if(change.equals("payload"))edited.location="New room";
+   if(change.equals("base rule"))edited.repeat=EventSeries.WORKDAYS;
+   if(change.equals("lost token"))PendingIntent.simulateForceStop(c);
+   List<PersonalEvent> events=change.equals("ambiguous source")?List.of(edited,edited.copy()):List.of(edited);
+   edit(c,List.of(),events,due+1,null,true,true);
+   check(alarm(c,code)!=held&&c.alarms.times.values().stream().allMatch(t->t>due),"no obsolete token or backfill: "+change);
+   deliver(c,held);check(c.notifications.count==0,"invalidated queued occurrence cannot notify: "+change);
+  }
+ }
  private static void collisionAndLockEditChecks(){
   long now=System.currentTimeMillis(), future=now+600_000L;
   Course first=course(17L,"Same payload"), collision=course(0x100000010L,"Same payload");
@@ -715,7 +826,7 @@ public final class ReminderRegressionTest {
   TimeZone savedZone=TimeZone.getDefault();
   try{
    TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
-   editChecks();collisionAndLockEditChecks();legacyPlanChecks();
+   editChecks();seriesExceptionChecks();collisionAndLockEditChecks();legacyPlanChecks();
   }finally{TimeZone.setDefault(savedZone);}
    System.out.println("ReminderRegressionTest: "+checks+" behavioral checks passed (actual scheduler + receivers; Android service doubles).");
  }

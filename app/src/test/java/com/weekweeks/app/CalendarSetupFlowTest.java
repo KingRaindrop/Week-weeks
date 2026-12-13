@@ -32,14 +32,17 @@ public class CalendarSetupFlowTest {
         String source = activitySource();
         String flow = source.substring(source.indexOf("private void showImportReview("),
                 source.indexOf("private byte[] readUriBytes"));
-        assertTrue(flow.contains("if (result.changed() && !saveCourses(plan.candidate)) return;"));
-        int staged = flow.indexOf("ImportPlanner.Plan<Course> plan = ImportPlanner.plan(");
-        int preview = flow.indexOf(".setMessage(importPreviewText(plan))");
-        assertTrue(staged >= 0 && staged < preview);
-        assertTrue(preview < flow.indexOf("ImportPlanner.Result result = plan.result;"));
-        assertTrue(flow.indexOf("saveCourses(plan.candidate)") < flow.indexOf("flow.committed(result)"));
-        assertTrue(flow.indexOf("flow.committed(result)") < flow.indexOf("review.dismiss()"));
-        assertTrue(flow.contains("review.setOnShowListener(shown -> review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener"));
+        int staged = flow.indexOf("ImportReview model = new ImportReview(");
+        int preview = flow.indexOf("new ImportReviewList(this, flow, model,");
+        int submit = flow.indexOf("review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener");
+        int snapshot = flow.indexOf("ImportPlanner.Plan<Course> plan = model.plan;");
+        int save = flow.indexOf("if (!saveCourses(plan.candidate)) return;");
+        int committed = flow.indexOf("flow.committed(result)");
+        assertTrue(staged >= 0 && staged < preview && preview < submit && submit < snapshot);
+        assertTrue(flow.indexOf("if (!result.changed())", snapshot) > snapshot);
+        assertTrue(snapshot < save && save < committed);
+        assertTrue(flow.indexOf("review.dismiss()", save) > committed);
+        assertFalse(flow.substring(submit, save).contains("ImportPlanner.plan("));
         assertTrue(flow.contains("modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow)"));
         assertTrue(flow.contains("flow.resultClosed(initialized)"));
         assertTrue(source.contains("case CALENDAR: maybePromptCalendarSetup();"));

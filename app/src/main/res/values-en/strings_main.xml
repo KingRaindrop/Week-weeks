@@ -137,7 +137,7 @@
   <string name="main_max_periods" tools:ignore="PluralsCandidate">At most %1$d periods</string>
   <string name="main_min_one_period">Keep at least 1 period</string>
   <string name="main_more_errors" tools:ignore="PluralsCandidate">… and %1$d more</string>
-  <string name="main_need_more_periods_message" tools:ignore="PluralsCandidate">Found %2$d course entries in %1$s, including period %3$d, but only %4$d periods are set up. To avoid losing late classes or getting wrong reminder times, nothing was imported.\n\nIn period settings, add at least %3$d periods with your school\'s real times, then import again.</string>
+  <string name="main_need_more_periods_message" tools:ignore="PluralsCandidate">%1$s: %2$d selected. The last class ends in period %3$d, but only %4$d periods are set. Add periods, edit the class or uncheck it.</string>
   <string name="main_need_more_periods_title">Add more period times first</string>
   <string name="main_next_class">Next class</string>
   <string name="main_next_week">Next week</string>
@@ -159,7 +159,7 @@
   <string name="main_pastel_msg_default">See the event list for courses and personal plans</string>
   <string name="main_pastel_msg_outside">Outside the term · View and add personal events</string>
   <string name="main_pastel_msg_preview">Viewing another week; edits change the real timetable</string>
-  <string name="main_pdf_import_failed">File import failed: %1$s</string>
+  <string name="main_pdf_import_failed">Unable to parse the timetable. Check the file or try an XLSX or CSV version.</string>
   <string name="main_pdf_permission_lost">File access expired. Choose the file again.</string>
   <string name="main_pdf_too_large">Timetable file is over 5 MB; import refused</string>
   <string name="main_pdf_unreadable">Can\'t read the timetable file</string>
@@ -182,14 +182,12 @@
   <string name="main_precision_inexact">may be delayed by battery saving</string>
   <string name="main_prev_week">Previous week</string>
   <string name="main_preview_chip">Preview · Tap for this week</string>
-  <string name="main_preview_courses">[Preview]</string>
-  <string name="main_preview_days">[By day]</string>
+  <string name="main_preview_days">Selected rows by day</string>
   <string name="main_preview_item">"%1$d. %2$s\n   %3$s Periods %4$d–%5$d %6$s\n"</string>
-  <string name="main_preview_parsed">Courses parsed: %1$d</string>
+  <string name="main_preview_parsed">Parsed: %1$d · %2$s</string>
   <string name="main_preview_per_day">"%1$s: %2$d  "</string>
   <string name="main_preview_per_period">"P%1$d: %2$d×  "</string>
-  <string name="main_preview_periods">[By period]</string>
-  <string name="main_preview_stats">[Summary]</string>
+  <string name="main_preview_periods">Selected rows by period</string>
   <string name="main_randomize_button">Randomize</string>
   <string name="main_randomize_colors">Random colors</string>
   <string formatted="false" name="main_randomize_message">Reassigns colors for every course in the current timetable, replacing manual picks. Courses with the same name share a color. 12 curated colors are used without repeats per round and cycle after 12 courses; manual picking still offers 42 colors. Finished courses keep their color in light mode, faded to 30% background opacity with clear text; dark mode applies a light fade. Course times and other details don\'t change.</string>

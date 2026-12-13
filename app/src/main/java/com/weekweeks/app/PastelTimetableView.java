@@ -114,6 +114,7 @@ public class PastelTimetableView extends FrameLayout {
     private ValueAnimator pageAnimator;
     private long transitionGeneration;
     private boolean contentRefreshPending;
+    private boolean weekDirty, listDirty, restoringWeekScroll, restoringListScroll;
     private int contentUpdateDepth;
     private long countdownTarget = -1;
     private boolean countdownUntilEnd, countdownFired;
@@ -468,8 +469,6 @@ public class PastelTimetableView extends FrameLayout {
             header.next.setAlpha(canNext ? 1f : .3f);
         }
         updateModePresentation();
-        grid.updateHeight();
-        renderedFinishedKey = finishedKey();
         refreshContent();
     }
 
@@ -543,7 +542,7 @@ public class PastelTimetableView extends FrameLayout {
         if (!key.equals(renderedFinishedKey)) {
             renderedFinishedKey = key;
             refreshContent();
-        } else {
+        } else if (scroll.getVisibility() == VISIBLE) {
             grid.invalidate();
         }
     }
@@ -692,6 +691,7 @@ public class PastelTimetableView extends FrameLayout {
     private void applySelection(int previous, boolean notifyMine) {
         selectedTab = navigation.page();
         if (selectedTab != TabNavigationState.MINE) listMode = selectedTab == TabNavigationState.LIST;
+        if (!contentRefreshPending) preparePage(selectedTab);
         resetPageViews();
         updateSegments();
         if (previous != selectedTab && actions != null) {
@@ -752,6 +752,7 @@ public class PastelTimetableView extends FrameLayout {
 
     private void renderDrag(float offset) {
         int origin = navigation.page(), target = navigation.target();
+        preparePage(target); // A gesture may reverse or be cancelled before the tab is committed.
         float side = target == TabNavigationState.adjacent(origin, 1) ? pageHost.getWidth() : -pageHost.getWidth();
         for (int i = 0; i < 3; i++) {
             View view = page(i);
@@ -864,7 +865,7 @@ public class PastelTimetableView extends FrameLayout {
         }
     }
 
-    /** Bind mode, events and courses together, then rebuild each content page once. */
+    /** Bind all inputs together. Rebuild visible content once; defer other layouts until needed. */
     public void updateContent(Runnable update) {
         contentUpdateDepth++;
         try {
@@ -881,8 +882,22 @@ public class PastelTimetableView extends FrameLayout {
             return;
         }
         contentRefreshPending = false;
-        grid.rebuild();
-        rebuildList();
+        renderedFinishedKey = finishedKey();
+        weekDirty = listDirty = true;
+        preparePage(selectedTab);
+        // Restoring a nonzero scroll needs a measured child even when another tab was on top.
+        if (restoringWeekScroll) preparePage(TabNavigationState.WEEK);
+        if (restoringListScroll) preparePage(TabNavigationState.LIST);
+    }
+
+    private void preparePage(int page) {
+        if (page == TabNavigationState.WEEK && weekDirty) {
+            weekDirty = false;
+            grid.rebuild();
+        } else if (page == TabNavigationState.LIST && listDirty) {
+            listDirty = false;
+            rebuildList();
+        }
     }
 
     private void flushContentRefresh() {
@@ -1041,7 +1056,6 @@ public class PastelTimetableView extends FrameLayout {
             if (dateMillis != null && dateMillis.length == 7) for (int o = 0; o < 7; o++) if (dateMillis[o] < dateMillis[d]) r++;
             dayRank[d] = dateMillis != null && dateMillis.length == 7 ? r : d;
         }
-        renderedFinishedKey = finishedKey();
         refreshContent();
     }
 
@@ -1064,10 +1078,17 @@ public class PastelTimetableView extends FrameLayout {
         if (mineController != null) mineController.restoreScrollPosition(mineY);
     }
     private void restoreScroll(ScrollView page, int y) {
+        if (y > 0) {
+            if (page == scroll) restoringWeekScroll = true;
+            else restoringListScroll = true;
+            preparePage(page == scroll ? TabNavigationState.WEEK : TabNavigationState.LIST);
+        }
         page.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
             @Override public void onGlobalLayout() {
                 if (page.getHeight() <= 0 || page.getChildCount() == 0 || page.getChildAt(0).getHeight() <= 0) return;
                 page.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if (page == scroll) restoringWeekScroll = false;
+                else restoringListScroll = false;
                 page.scrollTo(0, Math.max(0, y));
             }
         });
@@ -1191,22 +1212,17 @@ public class PastelTimetableView extends FrameLayout {
     }
     /** Use the displayed dates, so past/future previews follow the same rule as this week. */
     private boolean isFinished(Entry e) {
+        return isFinished(e, Calendar.getInstance());
+    }
+    private boolean isFinished(Entry e, Calendar now) {
         if (storageLocked || e.day < 0 || e.day > 6) return false;
-        Calendar now = Calendar.getInstance();
         if (dayDateMillis != null) {
-            Calendar courseDay = Calendar.getInstance();
-            courseDay.setTimeInMillis(dayDateMillis[e.day]);
-            courseDay.set(Calendar.HOUR_OF_DAY, 0);
-            courseDay.set(Calendar.MINUTE, 0);
-            courseDay.set(Calendar.SECOND, 0);
-            courseDay.set(Calendar.MILLISECOND, 0);
-            Calendar today = (Calendar) now.clone();
-            today.set(Calendar.HOUR_OF_DAY, 0);
-            today.set(Calendar.MINUTE, 0);
-            today.set(Calendar.SECOND, 0);
-            today.set(Calendar.MILLISECOND, 0);
-            if (courseDay.before(today)) return true;
-            if (courseDay.after(today)) return false;
+            long time = now.getTimeInMillis();
+            int today = ScheduleDay.of(now);
+            now.setTimeInMillis(dayDateMillis[e.day]);
+            int day = ScheduleDay.of(now);
+            now.setTimeInMillis(time);
+            if (day != today) return day < today;
         } else {
             // Legacy/layout callers without actual dates must not invent preview dates.
             if (!actualWeek || preview) return false;
@@ -1230,8 +1246,9 @@ public class PastelTimetableView extends FrameLayout {
     }
     private String finishedKey() {
         StringBuilder key = new StringBuilder();
-        for (Entry e : entries) if (isFinished(e)) key.append(e.id).append(',');
-        long now = System.currentTimeMillis();
+        Calendar clock = Calendar.getInstance();
+        for (Entry e : entries) if (isFinished(e, clock)) key.append(e.id).append(',');
+        long now = clock.getTimeInMillis();
         for (EventEntry e : events) if (now >= e.endMillis) key.append('e').append(e.id).append(',');
         return key.toString();
     }
@@ -1464,7 +1481,7 @@ public class PastelTimetableView extends FrameLayout {
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             // Children added during a layout pass are never measured; rebuild on the next frame.
-            if (w != builtWidth) post(() -> { if (getWidth() != builtWidth) rebuild(); });
+            if (w != builtWidth) post(() -> { if (!weekDirty && getWidth() != builtWidth) rebuild(); });
         }
         void rebuild() {
             updateHeight();

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_preview_totals">新增 %1$d · 更新 %2$d · 略過 %3$d</string>
-    <string name="import_preview_order">依原文順序套用；若多筆符合相同課程，後續項目可繼續更新。</string>
+    <string name="import_preview_totals">新增 %1$d · 更新 %2$d · 重複 %3$d</string>
+    <string name="import_preview_order">點選課程可修改，取消勾選則不匯入。依原編號合併，後面的記錄可更新前面的課程。</string>
     <string name="import_preview_add">新增</string>
     <string name="import_preview_update">更新</string>
     <string name="import_preview_skip_exists">略過：已存在，資訊無變更</string>
@@ -10,4 +10,19 @@
     <string name="import_preview_teacher">教師：%1$s</string>
     <string name="import_preview_empty_field">未填寫</string>
     <string name="import_preview_value_change">%1$s → %2$s</string>
+    <string name="import_review_current">課表已是最新</string>
+    <string name="import_review_excluded">未勾選</string>
+    <string name="import_review_toggle">選擇匯入：%1$s</string>
+    <string name="import_review_edit">修改</string>
+    <string name="import_review_stats">查看分布</string>
+    <string name="import_review_blank_weeks">未指定上課週，按每週匯入</string>
+    <string name="import_review_rejected">未能解析 %1$d 筆，已排除</string>
+    <string name="import_review_period">節次無效：%1$d</string>
+    <string name="import_review_weekday">無法確定星期：%1$d</string>
+    <string name="import_review_name">未辨識到課程名稱：%1$d</string>
+    <string name="import_review_weeks">上課週無效：%1$d</string>
+    <string name="import_review_long">課名、地點或教師超過 60 字：%1$d</string>
+    <string name="import_review_limit">超出課程上限：%1$d</string>
+    <string name="import_review_omitted">未勾選：%1$d</string>
+    <string name="import_review_fields">更新時，留空的地點和教師會沿用原值。</string>
 </resources>

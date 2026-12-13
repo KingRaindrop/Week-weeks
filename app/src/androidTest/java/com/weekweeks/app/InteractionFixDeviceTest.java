@@ -82,7 +82,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         android.app.Dialog[] renderDialog = {null};
         ViewGroup[] gridHolder = {null};
         List<Course> candidate = new ArrayList<>();
-        List<ImportPlanner.Plan<Course>> reviewed = new ArrayList<>(1);
+        List<PdfCourseParser.ParsedCourse> reviewed = new ArrayList<>();
         ui(() -> {
             String text = "Audit Math | 周一 | 1-2 | 1-16周 | Room A | Teacher A\n"
                     + "Audit English | 周一 | 1-2 | 1-16周 | Room B | Teacher B";
@@ -98,7 +98,8 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             }
             ImportPlanner.Plan<Course> plan = ImportPlanner.plan(candidate, imported, 300, 200,
                     (c, staged, sequence) -> c.id = 900001L + sequence);
-            reviewed.add(plan);
+            reviewed.addAll(parsed.courses);
+            for (PdfCourseParser.ParsedCourse item : reviewed) item.day = firstTeachingDay;
             check(plan.result.imported == 2 && plan.result.skipped.isEmpty(), "Import now handles overlapping rows");
             PastelTimetableView.Actions actions = (PastelTimetableView.Actions) java.lang.reflect.Proxy.newProxyInstance(
                     PastelTimetableView.Actions.class.getClassLoader(), new Class[]{PastelTimetableView.Actions.class},
@@ -139,12 +140,19 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             check(clicked[0] != null && clicked[0].length == 2
                     && clicked[0][0] == candidate.get(0).id && clicked[0][1] == candidate.get(1).id,
                     "Overlap group did not expose both courses");
-            String preview = (String) call(current, "importPreviewText", new Class<?>[]{ImportPlanner.Plan.class}, reviewed.get(0));
+            call(current, "parsedAndShowCourses", new Class<?>[]{List.class, String.class, android.net.Uri.class},
+                    reviewed, "Text", null);
+        });
+        waitForIdleSync();
+        ui(() -> {
+            AlertDialog review = ownedDialog();
+            String preview = ImportRecoveryDeviceChecks.previewText(ImportRecoveryDeviceChecks.preview(review));
             check(preview.contains(current.getString(R.string.import_overlap_explanation)),
                     "Import preview did not warn about the conflict");
             check(preview.contains(current.getString(R.string.import_preview_room, "Room B"))
                     && preview.contains(current.getString(R.string.import_preview_teacher, "Teacher B")),
                     "Import preview omitted the new course's room or teacher");
+            review.dismiss();
         });
         waitForIdleSync();
         @SuppressWarnings("unchecked") List<Course> live = (List<Course>) field(current, "courses");

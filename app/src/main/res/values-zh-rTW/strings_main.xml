@@ -97,7 +97,7 @@
     <string name="main_max_periods">最多只能設定 %1$d 節</string>
     <string name="main_min_one_period">至少需要保留 1 節課</string>
     <string name="main_more_errors">… 另有 %1$d 處</string>
-    <string name="main_need_more_periods_message">%1$s 中辨識到 %2$d 筆課程安排，包含第 %3$d 節，但目前僅設定了 %4$d 節。為避免晚課遺失或提醒時間錯誤，本次尚未匯入任何課程。\n\n請在節次設定中補充到至少 %3$d 節，並填寫學校實際時間，然後重新匯入。</string>
+    <string name="main_need_more_periods_message">%1$s 已選 %2$d 筆，最晚到第 %3$d 節，目前僅設定 %4$d 節。請補充節次，或修改、取消勾選相應課程。</string>
     <string name="main_need_more_periods_title">請先補充節次時間</string>
     <string name="main_next_class">下一節課</string>
     <string name="main_next_week">下一週</string>
@@ -119,7 +119,7 @@
     <string name="main_pastel_msg_default">課程與個人安排請查看日程清單</string>
     <string name="main_pastel_msg_outside">學期外 · 可檢視和新增個人日程</string>
     <string name="main_pastel_msg_preview">正在檢視其他週；編輯會修改實際課表</string>
-    <string name="main_pdf_import_failed">檔案匯入失敗: %1$s</string>
+    <string name="main_pdf_import_failed">無法解析課表。請檢查檔案，或嘗試匯入 XLSX、CSV 格式的課表。</string>
     <string name="main_pdf_permission_lost">檔案讀取權限已失效，請重新選擇檔案</string>
     <string name="main_pdf_too_large">課表檔案超過 5MB，已拒絕匯入</string>
     <string name="main_pdf_unreadable">無法讀取課表檔案</string>
@@ -142,14 +142,12 @@
     <string name="main_precision_inexact">可能受系統省電策略延遲</string>
     <string name="main_prev_week">上一週</string>
     <string name="main_preview_chip">預覽模式 · 點按回到本週</string>
-    <string name="main_preview_courses">【課程預覽】</string>
-    <string name="main_preview_days">【課程分布】</string>
+    <string name="main_preview_days">按星期統計勾選項目</string>
     <string name="main_preview_item">"%1$d. %2$s\n   %3$s 第%4$d-%5$d節 %6$s\n"</string>
-    <string name="main_preview_parsed">成功解析: %1$d 門課程</string>
+    <string name="main_preview_parsed">已辨識 %1$d 筆 · %2$s</string>
     <string name="main_preview_per_day">"%1$s: %2$d門  "</string>
     <string name="main_preview_per_period">"第%1$d節: %2$d次  "</string>
-    <string name="main_preview_periods">【節次分布】</string>
-    <string name="main_preview_stats">【解析統計】</string>
+    <string name="main_preview_periods">按節次統計勾選項目</string>
     <string name="main_randomize_button">隨機配色</string>
     <string name="main_randomize_colors">一鍵隨機配色</string>
     <string name="main_randomize_message" formatted="false">將重新分配目前課表全部課程的顏色，覆蓋手動選色。同名課程保持同色，使用12種精選配色，每輪用完前不重複，超過12門時循環分配；手動選色仍保留42色。已上完課程在淺色模式保留原色，以30%背景不透明度的效果淡化，文字保持清晰；深色模式保持輕度淡化。課程時間和其他資訊不會改變。</string>

@@ -61,7 +61,6 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1403,7 +1402,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(safeFrame);
     }
 
-    private PastelTimetableView.Entry pastelEntry(Course course) {
+    private PastelTimetableView.Entry pastelEntry(Course course, boolean showTeacher) {
         if (course == null) return null;
         PastelTimetableView.Entry entry = new PastelTimetableView.Entry();
         entry.id = lessonHandle(course);
@@ -1412,9 +1411,7 @@ public class MainActivity extends AppCompatActivity {
         entry.end = Math.max(course.period, course.endPeriod);
         entry.name = course.name;
         entry.room = course.room;
-        entry.teacherLabel = CourseDisplayRules.teacherLabel(
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(SHOW_TEACHER_KEY, false),
-                course.teacher);
+        entry.teacherLabel = CourseDisplayRules.teacherLabel(showTeacher, course.teacher);
         entry.color = course.color;
         entry.time = periodRangeTime(course);
         entry.period = course.periodLabel();
@@ -1427,23 +1424,29 @@ public class MainActivity extends AppCompatActivity {
 
     private void bindPastelTimetable() {
         pastelTimetable.setDisplayMode(displayMode);
-        long start = pastelDisplayedStart();
-        int week = AgendaDates.week(calendarStartMillis(), start);
+        long now = System.currentTimeMillis(), termStart = calendarStartMillis();
+        long currentStart = AgendaDates.weekStart(termStart, now);
+        long start = pastelBrowseDate == 0 ? currentStart : AgendaDates.weekStart(termStart, pastelBrowseDate);
+        int week = AgendaDates.week(termStart, start);
         boolean outside = week < 1 || week > calendarTotalWeeks();
-        boolean preview = outside || start != AgendaDates.weekStart(calendarStartMillis(), System.currentTimeMillis());
+        boolean preview = outside || start != currentStart;
         List<PastelTimetableView.Entry> entries = new ArrayList<>();
         shownLessons.clear();
-        if(displayMode.showsCourses() && !outside) {
-            LessonSchedule term=lessons(); int from=ScheduleDay.at(start), to=ScheduleDay.at(AgendaDates.shift(start,6));
-            for(Course series:courses) for(Course occurrence:term.between(series,from,to)) entries.add(pastelEntry(occurrence));
+        boolean showTeacher = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(SHOW_TEACHER_KEY, false);
+        LessonSchedule term = displayMode.showsCourses() && !outside ? new LessonSchedule(termStart, calendarEndMillis()) : null;
+        if (term != null) {
+            int from = ScheduleDay.at(start), to = ScheduleDay.at(AgendaDates.shift(start, 6));
+            for (Course series : courses) for (Course occurrence : term.between(series, from, to)) {
+                entries.add(pastelEntry(occurrence, showTeacher));
+            }
         }
-        Course featured = displayMode.showsCourses() && !preview ? currentCourseInProgress() : null;
+        Course featured = term != null && !preview ? currentCourseInProgress(term, now) : null;
         String featureStatus = featured != null ? getString(R.string.main_feature_now) : getString(R.string.main_feature_plan);
         long countdownTarget = featured != null
                 ? timeOnDateMillis(startOfTodayMillis(), courseEndMinutes(featured)) : -1;
         boolean countdownUntilEnd = featured != null;
-        if (displayMode.showsCourses() && featured == null && !preview) {
-            SummaryCourse next = nextUpcomingCourseFromToday();
+        if (term != null && featured == null && !preview) {
+            SummaryCourse next = nextUpcomingCourseFromToday(term, now);
             if (next != null) {
                 featured = next.course;
                 featureStatus = getString(R.string.main_feature_next_day, dayNames[next.day]);
@@ -1453,11 +1456,11 @@ public class MainActivity extends AppCompatActivity {
         if (preview) featureStatus = getString(R.string.main_feature_preview);
         String message = outside ? getString(R.string.main_pastel_msg_outside) : preview ? getString(R.string.main_pastel_msg_preview) : getString(R.string.main_pastel_msg_default);
         // Events first: they also set the weekday date order that bind() uses for finished courses.
-        bindPastelEvents(week);
+        bindPastelEvents(start);
         pastelTimetable.bind(entries, new ArrayList<>(periodTimes),
-                (start == AgendaDates.weekStart(calendarStartMillis(), System.currentTimeMillis()) ? getString(R.string.main_this_week_prefix) : "")
+                (start == currentStart ? getString(R.string.main_this_week_prefix) : "")
                         + pastelRangeLabel(start, week), preview,
-                canBrowsePastel(-1), canBrowsePastel(1), pastelEntry(featured), featureStatus,
+                canBrowsePastel(start, -1), canBrowsePastel(start, 1), pastelEntry(featured, showTeacher), featureStatus,
                 message, displayMode.showsCourses() && storageLocked, outside);
         pastelTimetable.setCountdown(preview ? -1 : countdownTarget, countdownUntilEnd);
         renderedTemporalSignature = temporalSignature();
@@ -1483,9 +1486,11 @@ public class MainActivity extends AppCompatActivity {
                 count++;
             }
         }
-        Course currentCourse = viewingWeek == 0 ? currentCourseInProgress() : null;
-        SummaryCourse nextCourse = currentCourse == null && viewingWeek == 0
-                ? nextUpcomingCourseFromToday() : null;
+        LessonSchedule term = viewingWeek == 0 ? lessons() : null;
+        long now = System.currentTimeMillis();
+        Course currentCourse = term == null ? null : currentCourseInProgress(term, now);
+        SummaryCourse nextCourse = currentCourse == null && term != null
+                ? nextUpcomingCourseFromToday(term, now) : null;
         String statusText;
         if (currentCourse != null) {
             statusText = getString(R.string.main_status_now, currentCourse.periodLabel(), currentCourse.name);
@@ -1594,9 +1599,9 @@ public class MainActivity extends AppCompatActivity {
         browseTimeZoneId = local.getID();
     }
 
-    private boolean canBrowsePastel(int delta) {
+    private boolean canBrowsePastel(long start, int delta) {
         Calendar date = Calendar.getInstance();
-        date.setTimeInMillis(AgendaDates.shift(pastelDisplayedStart(), delta * 7));
+        date.setTimeInMillis(AgendaDates.shift(start, delta * 7));
         return date.get(Calendar.YEAR) >= 2000 && date.get(Calendar.YEAR) <= 2100;
     }
 
@@ -1675,7 +1680,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void stepViewingWeek(int delta) {
         if (pastelTimetable != null) {
-            if (canBrowsePastel(delta)) browsePastelDate(AgendaDates.shift(pastelDisplayedStart(), delta * 7));
+            long start = pastelDisplayedStart();
+            if (canBrowsePastel(start, delta)) browsePastelDate(AgendaDates.shift(start, delta * 7));
             return;
         }
         setViewingWeek(displayedViewingWeek() + delta);
@@ -1800,20 +1806,25 @@ public class MainActivity extends AppCompatActivity {
 
     private String temporalSignature() {
         StringBuilder signature = new StringBuilder();
-        if (pastelTimetable != null) signature.append(pastelDisplayedStart()).append(':');
-        signature.append(displayedViewingWeek())
-                .append(':')
-                .append(viewingWeek)
-                .append(':')
-                .append(currentSchoolDay())
-                .append(':')
-                .append(selectedDay);
-        // Use the same dates and periods as the cards and countdown, including a moved lesson.
-        for (Course course : pastelTimetable == null ? courses : shownLessons.values()) {
-            signature.append('|')
-                    .append(course.id).append('/').append(course.sourceDate)
-                    .append('=')
-                    .append(courseTemporalState(course).ordinal());
+        if (pastelTimetable != null) {
+            long now = System.currentTimeMillis();
+            int today = ScheduleDay.at(now), seconds = secondsOfDay(now);
+            signature.append(pastelDisplayedStart()).append(':').append(viewingWeek).append(':').append(today);
+            // Yesterday and tomorrow cannot change state until the date changes. The projected
+            // actual date already accounts for cancellations, moved lessons and partial weeks.
+            for (Course course : shownLessons.values()) {
+                if (course.temporary || course.actualDate == today) {
+                    signature.append('|').append(course.id).append('/').append(course.sourceDate)
+                            .append('=').append(projectedState(course, seconds).ordinal());
+                }
+            }
+        } else {
+            signature.append(displayedViewingWeek()).append(':').append(viewingWeek).append(':')
+                    .append(currentSchoolDay()).append(':').append(selectedDay);
+            for (Course course : courses) {
+                signature.append('|').append(course.id).append('/').append(course.sourceDate)
+                        .append('=').append(courseTemporalState(course).ordinal());
+            }
         }
         return signature.toString();
     }
@@ -2771,8 +2782,11 @@ public class MainActivity extends AppCompatActivity {
         return (now - start) / (float) (end - start);
     }
 
-    private int currentSeconds() {
+    private int currentSeconds() { return secondsOfDay(System.currentTimeMillis()); }
+
+    private int secondsOfDay(long now) {
         Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(now);
         return calendar.get(Calendar.HOUR_OF_DAY) * 3600
                 + calendar.get(Calendar.MINUTE) * 60
                 + calendar.get(Calendar.SECOND);
@@ -2944,6 +2958,7 @@ public class MainActivity extends AppCompatActivity {
         if (restoringInteractions || !activityResumed || !mayOpenModal() || importFlow == null) return;
         switch (importFlow.stage()) {
             case REVIEW: showImportReview(importFlow); break;
+            case EDIT: showImportEditor(importFlow); break;
             case PERIODS: showPeriodSettingsDialog(); break;
             case RESULT: showImportResult(importFlow); break;
             case CALENDAR: maybePromptCalendarSetup(); break;
@@ -4687,8 +4702,12 @@ public class MainActivity extends AppCompatActivity {
             showOwnedSettingsDialog(token, dialog, () -> {
                 draftCleanup.run();
                 if (activePeriodRuleDialog != null) activePeriodRuleDialog.dismiss();
-                // Cancel/back means cancel this import, never loop the shortage prompt.
-                if (periodImport != null) cancelImportWindow(periodImport, ImportFlowState.Stage.PERIODS);
+                // Back returns to selection so a late class can be edited or unchecked instead.
+                if (!destroyingActivity && periodImport != null && periodImport == importFlow
+                        && periodImport.stage() == ImportFlowState.Stage.PERIODS) {
+                    periodImport.periodsSaved();
+                    modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
+                }
             }, null);
         } catch (RuntimeException failure) {
             draftCleanup.run();
@@ -5484,17 +5503,15 @@ public class MainActivity extends AppCompatActivity {
                 String filename = importFilename(uri);
                 TimetableFileParser.Result result = TimetableFileParser.parse(
                         fileBytes, filename, maxPeriods, MAX_STREAM_BYTES, MAX_COURSES);
-                if (BuildConfig.DEBUG) {
-                    // The parse log contains course names, rooms and teachers; never log it in release.
-                    android.util.Log.d("PDFImport", result.debugLog);
-                }
-                outcome = () -> parsedAndShowCourses(result.courses, result.source, uri);
+                outcome = () -> parsedAndShowCourses(result.courses, result.source, uri, result.issues);
             } catch (ImportException error) {
                 outcome = () -> Toast.makeText(this, getString(R.string.main_import_error, error.getMessage()), Toast.LENGTH_LONG).show();
             } catch (SecurityException error) {
                 outcome = () -> Toast.makeText(this, getString(R.string.main_pdf_permission_lost), Toast.LENGTH_LONG).show();
-            } catch (Exception error) {
-                outcome = () -> Toast.makeText(this, getString(R.string.main_pdf_import_failed, error.getClass().getSimpleName()), Toast.LENGTH_LONG).show();
+            } catch (IOException unreadable) {
+                outcome = () -> Toast.makeText(this, R.string.main_pdf_unreadable, Toast.LENGTH_LONG).show();
+            } catch (Exception unsupported) {
+                outcome = () -> Toast.makeText(this, R.string.main_pdf_import_failed, Toast.LENGTH_LONG).show();
             }
             if (pdfImportDelivery.offer(token, outcome)) {
                 runOnUiThread(this::deliverPendingPdfResult);
@@ -5527,150 +5544,91 @@ public class MainActivity extends AppCompatActivity {
 
 
 
-    private void parsedAndShowCourses(List<PdfCourseParser.ParsedCourse> parsedItems, String sourceLabel, Uri sourceUri) {
+    private void parsedAndShowCourses(List<PdfCourseParser.ParsedCourse> items, String source, Uri uri,
+                                      Map<PdfCourseParser.Issue, Integer> issues) {
         if (isFinishing() || isDestroyed()) return;
-        importFlow = new ImportFlowState(parsedItems, sourceLabel, sourceUri == null ? null : sourceUri.toString());
+        importFlow = new ImportFlowState(items, source, uri == null ? null : uri.toString());
+        importFlow.issues.putAll(issues);
         // Even the first result must pass the same overlay/lifecycle gate as restored results.
         resumeImportFlow();
+    }
+
+    private void parsedAndShowCourses(List<PdfCourseParser.ParsedCourse> items, String source, Uri uri) {
+        parsedAndShowCourses(items, source, uri, Collections.emptyMap());
     }
 
     private void showImportReview(ImportFlowState flow) {
         if (flow != importFlow || !flow.canSubmit()) return;
         ModalCoordinator.Token token = acquireModal("import_review");
         if (token == null) return;
-        List<PdfCourseParser.ParsedCourse> parsedItems = flow.items();
-        int requiredPeriods = ImportPlanner.requiredPeriods(parsedItems);
-        if (requiredPeriods > periodCount()) {
-            AlertDialog shortage = new MaterialAlertDialogBuilder(this)
-                    .setTitle(getString(R.string.main_need_more_periods_title))
-                    .setMessage(getString(R.string.main_need_more_periods_message,
-                            flow.sourceLabel, parsedItems.size(), requiredPeriods, periodCount()))
-                    .setPositiveButton(getString(R.string.main_set_periods), (d, which) -> {
-                        flow.configurePeriods();
-                        modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
-                    })
-                    .setNegativeButton(getString(R.string.action_cancel), null).create();
-            showOwnedDialog(token, shortage, true,
-                    () -> cancelImportWindow(flow, ImportFlowState.Stage.REVIEW), null);
-            return;
-        }
-        List<Course> parsedCourses = new ArrayList<>();
-        for (PdfCourseParser.ParsedCourse item : parsedItems) {
-            Course course = new Course();
-            course.day = item.day; course.period = item.period; course.endPeriod = item.endPeriod;
-            course.name = item.name; course.weeks = item.weeks; course.room = item.room; course.teacher = item.teacher;
-            parsedCourses.add(course);
-        }
-        if (parsedCourses.isEmpty()) {
-            cancelImportWindow(flow, ImportFlowState.Stage.REVIEW);
-            modalCoordinator.dismissed(token);
-            Toast.makeText(this, getString(R.string.main_no_courses_found, flow.sourceLabel), Toast.LENGTH_LONG).show();
-            return;
-        }
-        // The review owns this candidate. A restored review stages afresh from the saved draft and timetable.
+        boolean calendarSet = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(CALENDAR_INITIALIZED_KEY, containsLegacyCalendar());
+        int periods = periodCount();
         long baseId = System.currentTimeMillis();
-        ImportPlanner.Plan<Course> plan = ImportPlanner.plan(copyCourses(), parsedCourses, MAX_COURSES, MAX_FIELD_LENGTH,
-                (parsed, staged, sequence) -> {
-                    parsed.id = baseId + sequence;
-                    Integer sharedColor = CourseColorRules.findColor(staged, parsed.name);
-                    parsed.color = sharedColor != null ? sharedColor : chooseCourseColorForDay(staged, parsed.day, parsed.id);
-                });
-        AlertDialog review = new MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.main_import_result_title)).setMessage(importPreviewText(plan))
-                .setPositiveButton(getString(R.string.main_confirm_import), null)
-                .setNegativeButton(getString(R.string.action_cancel), null).create();
-        review.setOnShowListener(shown -> review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (flow != importFlow || !flow.canSubmit()) return; // also rejects duplicate clicks after commit
+        ImportReview model = new ImportReview(flow, courses, calendarSet ? lessons() : null, periods,
+                MAX_COURSES, MAX_FIELD_LENGTH, staged -> importDefaults(staged, baseId));
+        SettingsDialogStyle style = SettingsDialogStyle.of(this);
+        if (model.displayRows.isEmpty()) {
+            AlertDialog empty = style.builder().setTitle(getString(R.string.main_no_courses_found, flow.sourceLabel))
+                    .setMessage(ImportReviewList.issues(this, flow)).setPositiveButton(R.string.action_close, null).create();
+            showOwnedSettingsDialog(token, empty, () -> cancelImportWindow(flow, ImportFlowState.Stage.REVIEW), null);
+            return;
+        }
+        AlertDialog review = style.builder().setTitle(R.string.main_import_result_title)
+                .setPositiveButton(R.string.main_confirm_import, null)
+                .setNegativeButton(R.string.action_cancel, null).create();
+        ImportReviewList list = new ImportReviewList(this, flow, model, periods, index -> {
+            if (flow != importFlow || !flow.canSubmit() || !modalCoordinator.owns(token)) return;
+            flow.edit(index);
+            modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
+            review.dismiss();
+        });
+        review.setView(list);
+        showOwnedSettingsDialog(token, review, () -> cancelImportWindow(flow, ImportFlowState.Stage.REVIEW), null);
+        list.opened(review);
+        review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (flow != importFlow || !flow.canSubmit() || !modalCoordinator.owns(token)) return;
+            if (model.needsPeriods()) {
+                flow.configurePeriods();
+                modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
+                review.dismiss();
+                return;
+            }
+            // A checkbox changes this snapshot; confirmation and retries must not re-plan it.
+            ImportPlanner.Plan<Course> plan = model.plan;
             ImportPlanner.Result result = plan.result;
-            if (result.changed() && !saveCourses(plan.candidate)) return; // retain the reviewed candidate for retry
-            flow.committed(result); // durable write succeeded: clear submit payload BEFORE render/dismiss/recreation
-            if (result.changed() && displayMode.showsCourses()) {
-                selectedDay = plan.decisions.get(0).day; viewingWeek = 0; pastelBrowseDate = 0; render();
+            if (!result.changed()) {
+                review.dismiss(); // Already up to date, excluded everything, or at capacity.
+                return;
+            }
+            if (!saveCourses(plan.candidate)) return;
+            flow.committed(result); // Erase the payload before rendering, dismissing or saving instance state.
+            if (displayMode.showsCourses()) {
+                for (ImportPlanner.Decision decision : plan.decisions) {
+                    if (decision.action != ImportPlanner.Action.SKIP) { selectedDay = decision.day; break; }
+                }
+                viewingWeek = 0;
+                pastelBrowseDate = 0;
+                render();
             }
             modalCoordinator.switchAfterDismiss(token, this::resumeImportFlow);
             review.dismiss();
-        }));
-        showOwnedDialog(token, review, true, () -> cancelImportWindow(flow, ImportFlowState.Stage.REVIEW), null);
+        });
     }
 
-    private String importPreviewText(ImportPlanner.Plan<Course> plan) {
-        StringBuilder preview = new StringBuilder();
-        boolean calendarSet = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .getBoolean(CALENDAR_INITIALIZED_KEY, containsLegacyCalendar());
-        List<ImportPlanner.Conflict<Course>> conflicts = findImportConflicts(plan, calendarSet ? lessons() : null);
-        if (!conflicts.isEmpty()) {
-            if (!calendarSet) preview.append(getString(R.string.import_overlap_pending_calendar)).append('\n');
-            preview.append(getResources().getQuantityString(R.plurals.import_overlap_count,
-                    conflicts.size(), conflicts.size())).append('\n');
-            preview.append(getString(R.string.import_overlap_explanation)).append('\n');
-            for (int i = 0; i < Math.min(12, conflicts.size()); i++) {
-                ImportPlanner.Conflict<Course> conflict = conflicts.get(i);
-                preview.append(getString(calendarSet ? R.string.import_actual_overlap_pair : R.string.import_overlap_pair,
-                        conflict.incoming.name, conflict.existing.name,
-                        calendarSet ? ScheduleDay.label(conflict.existing.actualDate) : dayNames[conflict.incoming.day],
-                        Math.max(conflict.incoming.period, conflict.existing.period),
-                        Math.min(conflict.incoming.endPeriod, conflict.existing.endPeriod))).append('\n');
-            }
-            if (conflicts.size() > 12) preview.append(getResources().getQuantityString(
-                    R.plurals.import_overlap_more, conflicts.size() - 12, conflicts.size() - 12)).append('\n');
-            preview.append('\n');
-        }
-        preview.append(getString(R.string.main_preview_stats)).append('\n');
-        preview.append(getString(R.string.main_preview_parsed, plan.decisions.size())).append('\n');
-        preview.append(getString(R.string.import_preview_totals, plan.result.imported,
-                plan.result.updated, plan.result.skipped.size())).append("\n\n");
-
-        preview.append(getString(R.string.main_preview_days)).append('\n');
-        int[] perDay = new int[7];
-        for (ImportPlanner.Decision row : plan.decisions) perDay[row.day]++;
-        for (int i = 0; i < 7; i++) {
-            if (perDay[i] > 0) {
-                preview.append(getString(R.string.main_preview_per_day, dayNames[i], perDay[i]));
-            }
-        }
-        preview.append("\n\n");
-
-        preview.append(getString(R.string.main_preview_periods)).append('\n');
-        int periods = periodCount();
-        int[] perPeriod = new int[periods + 1];
-        for (ImportPlanner.Decision row : plan.decisions) {
-            for (int p = Math.max(1, row.start); p <= Math.min(periods, row.end); p++) perPeriod[p]++;
-        }
-        for (int i = 1; i <= periods; i++) {
-            if (perPeriod[i] > 0) {
-                preview.append(getString(R.string.main_preview_per_period, i, perPeriod[i]));
-                if (i % 4 == 0) preview.append('\n');
-            }
-        }
-        preview.append("\n\n");
-
-        preview.append(getString(R.string.main_preview_courses)).append('\n');
-        preview.append(getString(R.string.import_preview_order)).append('\n');
-        for (int i = 0; i < plan.decisions.size(); i++) {
-            ImportPlanner.Decision row = plan.decisions.get(i);
-            boolean update = row.action == ImportPlanner.Action.UPDATE;
-            int status = row.action == ImportPlanner.Action.ADD ? R.string.import_preview_add
-                    : update ? R.string.import_preview_update : row.skipReason == ImportPlanner.SkipReason.LIMIT
-                    ? R.string.import_preview_skip_limit : R.string.import_preview_skip_exists;
-            preview.append(getString(R.string.main_preview_item, i + 1, row.name,
-                    dayNames[row.day], row.start, row.end, row.weeks));
-            preview.append("   ").append(getString(status)).append('\n');
-            preview.append("   ").append(getString(R.string.import_preview_room,
-                    importPreviewField(row.beforeRoom, row.room, update))).append('\n');
-            preview.append("   ").append(getString(R.string.import_preview_teacher,
-                    importPreviewField(row.beforeTeacher, row.teacher, update))).append("\n\n");
-        }
-        return preview.toString();
-    }
-
-    private String importPreviewField(String before, String value, boolean update) {
-        String after = importPreviewFieldValue(value);
-        if (!update || TextUtils.equals(before, value)) return after;
-        return getString(R.string.import_preview_value_change, importPreviewFieldValue(before), after);
-    }
-
-    private String importPreviewFieldValue(String value) {
-        return value == null || value.trim().isEmpty() ? getString(R.string.import_preview_empty_field) : value;
+    private void showImportEditor(ImportFlowState flow) {
+        ModalCoordinator.Token token = acquireModal("import_editor");
+        if (token == null) return;
+        ImportRowEditor editor = new ImportRowEditor(this, flow.draft(), MAX_PERIODS, MAX_FIELD_LENGTH, this::spinner);
+        showOwnedSettingsDialog(token, editor.dialog, () -> {
+            if (!destroyingActivity && importFlow == flow) flow.endEdit(false);
+        }, this::resumeImportFlow);
+        editor.dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (flow != importFlow || flow.stage() != ImportFlowState.Stage.EDIT
+                    || !modalCoordinator.owns(token) || !editor.validate()) return;
+            flow.endEdit(true);
+            editor.dialog.dismiss();
+        });
     }
 
     /** RESULT contains counts only, never the payload that could submit courses a second time. */
@@ -5679,13 +5637,15 @@ public class MainActivity extends AppCompatActivity {
         if (token == null) return;
         ImportPlanner.Result result = flow.result();
         StringBuilder skipLog = new StringBuilder();
+        if (flow.rejected() > 0) skipLog.append(ImportReviewList.issues(this, flow)).append('\n');
+        if (flow.omitted > 0) skipLog.append(getString(R.string.import_review_omitted, flow.omitted)).append('\n');
         for (ImportPlanner.Skip skip : result.skipped) {
             skipLog.append(getString(skip.reason == ImportPlanner.SkipReason.LIMIT
                     ? R.string.main_skip_limit : R.string.main_skip_exists, skip.name)).append('\n');
         }
         String summary = getString(R.string.main_import_result_imported, result.imported)
                 + (result.updated > 0 ? getString(R.string.main_import_result_updated, result.updated) : "")
-                + getString(R.string.main_import_result_skipped, result.skipped.size());
+                + getString(R.string.main_import_result_skipped, result.skipped.size() + flow.rejected() + flow.omitted);
         AlertDialog dialog = new MaterialAlertDialogBuilder(this).setTitle(summary)
                 .setMessage(skipLog.length() > 0 ? getString(R.string.main_skip_reasons, skipLog.toString()) : null)
                 .setPositiveButton(getString(R.string.action_ok), null).create();
@@ -5792,47 +5752,66 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private ImportPlanner.Preparer<Course> importDefaults(List<Course> saved, long baseId) {
+        Map<String, Integer> shared = CourseColorRules.colorsByName(saved);
+        int[][] used = new int[7][COURSE_COLORS.length];
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (Course c : saved) {
+            ids.add(c.id);
+            if (!c.temporary) used[c.day][paletteIndex(c.color)]++;
+        }
+        return (item, staged, sequence) -> {
+            item.id = baseId + sequence;
+            while (!ids.add(item.id)) item.id++;
+            String key = TimetableRules.normalizedCourseText(item.name);
+            Integer color = shared.get(key);
+            item.color = color == null ? bestCourseColor(used[item.day]) : color;
+            shared.put(key, item.color);
+            used[item.day][paletteIndex(item.color)]++;
+        };
+    }
+
     private int chooseCourseColorForDay(int day, long ignoredCourseId) {
-        return chooseCourseColorForDay(courses, day, ignoredCourseId);
-    }
-
-    private int chooseCourseColorForDay(List<Course> source, int day, long ignoredCourseId) {
-        List<Integer> usedColors = new ArrayList<>();
-        for (Course course : source) {
-            if (course.temporary || course.id == ignoredCourseId || course.day != day) {
-                continue;
+        int[] used = new int[COURSE_COLORS.length];
+        for (Course course : courses) {
+            if (!course.temporary && course.id != ignoredCourseId && course.day == day) {
+                used[paletteIndex(course.color)]++;
             }
-            usedColors.add(safeColor(course.color));
         }
-        return bestCourseColor(usedColors);
+        return bestCourseColor(used);
     }
 
-    private int bestCourseColor(List<Integer> usedColors) {
-        if (usedColors.isEmpty()) {
-            return COURSE_COLORS[0];
+    // The selectable palette is fixed. Never convert all prior rows to HSV on every checkbox click.
+    private static final class PaletteDistances {
+        static final float[][] values = new float[COURSE_COLORS.length][COURSE_COLORS.length];
+        static {
+            for (int i = 0; i < values.length; i++) {
+                for (int j = 0; j < i; j++) {
+                    values[i][j] = values[j][i] = courseColorDistance(COURSE_COLORS[i], COURSE_COLORS[j]);
+                }
+            }
         }
+    }
+
+    private static int bestCourseColor(int[] used) {
         int bestColor = COURSE_COLORS[0];
         float bestScore = -Float.MAX_VALUE;
         for (int i = 0; i < COURSE_COLORS.length; i++) {
-            int candidate = COURSE_COLORS[i];
-            int exactCount = 0;
             float minDistance = Float.MAX_VALUE;
-            for (int used : usedColors) {
-                if (used == candidate) {
-                    exactCount++;
-                }
-                minDistance = Math.min(minDistance, courseColorDistance(candidate, used));
+            for (int j = 0; j < used.length; j++) {
+                if (used[j] > 0) minDistance = Math.min(minDistance, PaletteDistances.values[i][j]);
             }
-            float score = minDistance - exactCount * 220f - i * 0.01f;
+            if (minDistance == Float.MAX_VALUE) return COURSE_COLORS[0];
+            float score = minDistance - used[i] * 220f - i * 0.01f;
             if (score > bestScore) {
                 bestScore = score;
-                bestColor = candidate;
+                bestColor = COURSE_COLORS[i];
             }
         }
         return bestColor;
     }
 
-    private float courseColorDistance(int left, int right) {
+    private static float courseColorDistance(int left, int right) {
         float[] leftHsv = new float[3];
         float[] rightHsv = new float[3];
         Color.colorToHSV(left, leftHsv);
@@ -5868,25 +5847,6 @@ public class MainActivity extends AppCompatActivity {
         if (!replaced) candidate.add(stored);
         // Apply on the candidate copies only: failed storage must not recolor live courses.
         CourseColorRules.applyColor(candidate, stored.name, stored.color);
-    }
-
-    private List<ImportPlanner.Conflict<Course>> findImportConflicts(ImportPlanner.Plan<Course> plan, LessonSchedule term) {
-        if (term == null) return ImportPlanner.conflicts(plan);
-        Map<Course, List<Course>> occurrences = new IdentityHashMap<>();
-        return ImportPlanner.conflicts(plan, (incoming, existing) -> {
-            if (!LessonSchedule.mayOverlap(incoming, existing)) return null;
-            return LessonSchedule.firstOverlap(cachedOccurrences(occurrences, term, incoming),
-                    cachedOccurrences(occurrences, term, existing));
-        });
-    }
-
-    private static List<Course> cachedOccurrences(Map<Course, List<Course>> cache, LessonSchedule term, Course course) {
-        List<Course> occurrences = cache.get(course);
-        if (occurrences == null) {
-            occurrences = term.inTerm(course);
-            cache.put(course, occurrences);
-        }
-        return occurrences;
     }
 
     private Course findCourseConflict(Course draft) {
@@ -6028,47 +5988,52 @@ public class MainActivity extends AppCompatActivity {
         return calendar.getTimeInMillis();
     }
 
-    private SummaryCourse nextUpcomingCourseFromToday() {
-        long now = System.currentTimeMillis();
+    private SummaryCourse nextUpcomingCourseFromToday(LessonSchedule term, long now) {
         Course next = null;
         long nextStartAt = Long.MAX_VALUE;
-        int totalWeeks = Math.min(calendarTotalWeeks(), TimetableRules.MAX_WEEK);
-        LessonSchedule term=lessons(); int today=ScheduleDay.at(now);
-        for(Course series:courses) {
-            if(series.invalidWeeks) continue;
-            if(series.temporary && series.day!=currentSchoolDay()) continue;
-            if(!series.temporary && series.changes.isEmpty()) {
-                // Find the next active teaching week without materializing a semester of cards.
-                for(int w=Math.max(1,currentTeachingWeek());w<=totalWeeks;w++) {
-                    if(!courseOccursInTeachingWeek(series,w)) continue;
-                    long date=courseDateMillisForWeek(series.day,w), at=timeOnDateMillis(date,courseStartMinutes(series));
-                    if(at<=now) continue;
-                    if(at<nextStartAt) {next=LessonSchedule.project(series,ScheduleDay.at(date),null); nextStartAt=at;}
-                    break;
-                }
-                continue;
+        int today = ScheduleDay.at(now), weekday = ScheduleDay.weekday(today);
+        for (Course series : courses) {
+            if (series.invalidWeeks || (series.temporary && series.day != weekday)) continue;
+            int minutes = courseStartMinutes(series);
+            long at = series.temporary ? ScheduleDay.time(today, minutes) : term.nextRegularStart(series, today, minutes, now);
+            if (at > now && at < nextStartAt) {
+                next = series.temporary ? series : LessonSchedule.project(series, ScheduleDay.at(at), null);
+                nextStartAt = at;
             }
-            List<Course> candidates=series.temporary?Collections.singletonList(series):term.between(series,today,term.end);
-            for(Course c:candidates) {
-                long at=ScheduleDay.time(c.temporary?today:c.actualDate,courseStartMinutes(c));
-                if(at>now && at<nextStartAt) {next=c;nextStartAt=at;}
+            // An earlier source can be moved into the future (and vice versa). Compare actual dates.
+            for (LessonSchedule.Change change : series.changes.values()) {
+                if (change.target < today || change.target < term.start || change.target > term.end
+                        || !term.active(series, change.source)) continue;
+                Course moved = LessonSchedule.project(series, change.source, change);
+                at = ScheduleDay.time(moved.actualDate, courseStartMinutes(moved));
+                if (at > now && at < nextStartAt) {
+                    next = moved;
+                    nextStartAt = at;
+                }
             }
         }
         return next == null ? null : new SummaryCourse(next, next.day, nextStartAt);
     }
 
-    private Course currentCourseInProgress() {
+    private Course currentCourseInProgress(LessonSchedule term, long now) {
         Course current = null;
-        int today=ScheduleDay.at(System.currentTimeMillis()); LessonSchedule term=lessons();
-        for(Course base:courses) for(Course course:base.temporary?Collections.singletonList(base):term.between(base,today,today)) {
-            if (courseTemporalState(course) != TimetableRules.TemporalState.IN_PROGRESS) {
-                continue;
-            }
-            if (current == null || compareCourseTime(course, current) < 0) {
-                current = course;
+        int today = ScheduleDay.at(now), weekday = ScheduleDay.weekday(today);
+        int seconds = secondsOfDay(now);
+        for (Course base : courses) {
+            if (base.invalidWeeks || (base.day != weekday && base.changes.isEmpty())) continue;
+            List<Course> candidates = base.temporary ? Collections.singletonList(base) : term.between(base, today, today);
+            for (Course course : candidates) {
+                if (projectedState(course, seconds) != TimetableRules.TemporalState.IN_PROGRESS) continue;
+                if (current == null || compareCourseTime(course, current) < 0) current = course;
             }
         }
         return current;
+    }
+
+    // Only for effective occurrences already projected onto today's local date.
+    private TimetableRules.TemporalState projectedState(Course course, int seconds) {
+        return TimetableRules.temporalStateForDateComparison(!course.invalidWeeks, 0, courseStartSeconds(course),
+                courseEndSeconds(course), seconds, upcomingShakeStartMinutes(course) * 60);
     }
 
     private int compareCourseTime(Course left, Course right) {
@@ -6532,15 +6497,38 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** Returns null on success, otherwise a message for the editor. */
+    /** Deletions and bulk replacements keep the current page and week. */
     private String savePersonalEvents(List<PersonalEvent> candidate) {
+        return savePersonalEvents(candidate, null);
+    }
+
+    /** Publish before navigating; browsePastelDate already renders the new data. */
+    private String savePersonalEvents(List<PersonalEvent> next, PersonalEvent candidate) {
         if (eventsLocked) {
             return getString(R.string.main_events_locked_save);
         }
-        if (!ListTransaction.commit(personalEvents, candidate, this::writePersonalEvents)) {
+        if (!ListTransaction.commit(personalEvents, next, this::writePersonalEvents)) {
             return getString(R.string.main_events_save_failed);
         }
         scheduleClassReminderNotifications();
+        if (candidate != null && pastelTimetable != null && displayMode.showsEvents() && !eventFromMine && candidate.showInTimetable) {
+            refreshBrowseTimeZone();
+            int monday = ScheduleDay.at(pastelDisplayedStart());
+            int target = EventSeries.visibleDateAfterSave(candidate, monday);
+            if (target != 0) {
+                // Bind first, then select within the same batch. Otherwise a lazy list renders
+                // the previous week just before being replaced by the week that was saved.
+                pastelTimetable.updateContent(() -> {
+                    if (target < monday || target > ScheduleDay.shift(monday, 6)) {
+                        browsePastelDate(ScheduleDay.millis(target));
+                    } else {
+                        render();
+                    }
+                    if (displayMode != DisplayMode.AGENDA) pastelTimetable.showAgenda();
+                });
+                return null;
+            }
+        }
         render();
         return null;
     }
@@ -6560,11 +6548,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Only events whose date falls inside the displayed teaching week are shown in 日程. */
-    private void bindPastelEvents(int week) {
+    private void bindPastelEvents(long start) {
         if (pastelTimetable == null) {
             return;
         }
-        long[] dates = AgendaDates.weekdays(pastelDisplayedStart());
+        long[] dates = AgendaDates.weekdays(start);
         String[] labels = new String[7];
         SimpleDateFormat format = new SimpleDateFormat(getString(R.string.main_date_pattern_month_day), uiLocale());
         for (int day = 0; day < 7; day++) {
@@ -6572,11 +6560,15 @@ public class MainActivity extends AppCompatActivity {
         }
         List<PastelTimetableView.EventEntry> visible = new ArrayList<>();
         shownEvents.clear();
-        for(PersonalEvent series:personalEvents) for(PersonalEvent e:EventSeries.between(series,ScheduleDay.at(dates[0]),ScheduleDay.at(dates[6]))) {
-            if (!displayMode.showsEvents() || !e.showInTimetable) continue;
-            long date = e.dayMillis();
-            for (int day = 0; day < 7; day++) {
-                if (dates[day] == date) {
+        if (displayMode.showsEvents()) {
+            int[] days = new int[7];
+            for (int i = 0; i < days.length; i++) days[i] = ScheduleDay.at(dates[i]);
+            for (PersonalEvent series : personalEvents) {
+                for (PersonalEvent e : EventSeries.between(series, days[0], days[6])) {
+                    if (!e.showInTimetable) continue;
+                    int date = ScheduleDay.of(e);
+                    int day = java.util.Arrays.binarySearch(days, date);
+                    if (day < 0) continue;
                     PastelTimetableView.EventEntry entry = new PastelTimetableView.EventEntry();
                     entry.id = eventHandle(e);
                     entry.day = day;
@@ -6588,7 +6580,6 @@ public class MainActivity extends AppCompatActivity {
                     entry.time = e.timeLabel();
                     entry.location = e.location;
                     visible.add(entry);
-                    break;
                 }
             }
         }
@@ -6598,6 +6589,13 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPersonalEventDetail(PersonalEvent event) {
         if (!mayOpenModal()) return;
+        // A series without an occurrence has no detail date. Its management row opens the rule itself.
+        if (eventFromMine && event.repeat != EventSeries.ONCE && event.sourceDate == 0) {
+            pendingDetailRestore = null;
+            activeEventDetailId = 0;
+            showPersonalEventEditor(event);
+            return;
+        }
         if (eventFromMine && pastelTimetable != null) pastelTimetable.setMineSelected(true);
         PastelCourseSheet sheet = newModalSheet();
         activeEventDetail = sheet;
@@ -6707,13 +6705,9 @@ public class MainActivity extends AppCompatActivity {
                     return getString(R.string.main_event_deleted_already);
                 }
             }
-            String error = savePersonalEvents(next);
+            String error = savePersonalEvents(next, candidate);
             if (error == null) {
                 Toast.makeText(this, editing == null ? getString(R.string.main_event_added) : getString(R.string.main_event_saved), Toast.LENGTH_SHORT).show();
-                if (pastelTimetable != null && displayMode.showsEvents() && !eventFromMine && candidate.showInTimetable) {
-                    if (displayMode != DisplayMode.AGENDA) pastelTimetable.showAgenda();
-                    browsePastelDate(candidate.dayMillis());
-                }
             }
             return error;
         }, editing == null ? null : () -> {
@@ -6744,17 +6738,12 @@ public class MainActivity extends AppCompatActivity {
     private void refreshMinePage() {
         if (minePage == null) return;
         minePage.setDisplayMode(displayMode);
-        List<PersonalEvent> rows=new ArrayList<>();
-        long now = System.currentTimeMillis();
-        nextMineOccurrenceRefresh = Long.MAX_VALUE;
-        if(displayMode.showsEvents()) for(PersonalEvent series:personalEvents) {
-            PersonalEvent occurrence = EventSeries.representative(series, now);
-            if (series.repeat != EventSeries.ONCE && occurrence != null && !occurrence.isPast(now)) {
-                nextMineOccurrenceRefresh = Math.min(nextMineOccurrenceRefresh, occurrence.endMillis());
-            }
-            rows.add(occurrence==null?series:occurrence);
-        }
+        // The page projects whole series at one instant, keeping empty ones out of the dated rows.
+        List<PersonalEvent> rows = new ArrayList<>();
+        if(displayMode.showsEvents()) for(PersonalEvent series:personalEvents) rows.add(series);
+        minePage.setTimeRefresh(this::refreshMinePage);
         minePage.setEvents(rows);
+        nextMineOccurrenceRefresh = minePage.nextChangeAt();
     }
 
     private String cleanField(String value) {
@@ -6765,19 +6754,17 @@ public class MainActivity extends AppCompatActivity {
         return trimmed.length() <= MAX_FIELD_LENGTH ? trimmed : trimmed.substring(0, MAX_FIELD_LENGTH);
     }
 
-    private int safeColor(int color) {
-        for (int allowed : COURSE_COLORS) {
-            if (allowed == color) {
-                return color;
-            }
-        }
-        int closest = COURSE_COLORS[0];
+    private int safeColor(int color) { return COURSE_COLORS[paletteIndex(color)]; }
+
+    private int paletteIndex(int color) {
+        for (int i = 0; i < COURSE_COLORS.length; i++) if (COURSE_COLORS[i] == color) return i;
+        int closest = 0;
         float bestDistance = Float.MAX_VALUE;
-        for (int allowed : COURSE_COLORS) {
-            float distance = rgbDistance(color, allowed);
+        for (int i = 0; i < COURSE_COLORS.length; i++) {
+            float distance = rgbDistance(color, COURSE_COLORS[i]);
             if (distance < bestDistance) {
                 bestDistance = distance;
-                closest = allowed;
+                closest = i;
             }
         }
         return closest;

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mine_cancelled_series">已全部取消</string>
+    <string name="mine_edit_cancelled_series">編輯整個重複日程</string>
+    <string name="mine_cancelled_series_desc">%1$s，已全部取消，點按編輯整個重複日程</string>
+</resources>

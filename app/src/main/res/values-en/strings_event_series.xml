@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mine_cancelled_series">All occurrences canceled</string>
+    <string name="mine_edit_cancelled_series">Edit the entire series</string>
+    <string name="mine_cancelled_series_desc">%1$s, all occurrences canceled. Tap to edit the entire series.</string>
+</resources>

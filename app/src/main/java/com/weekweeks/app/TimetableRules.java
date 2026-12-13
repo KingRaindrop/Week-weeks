@@ -16,7 +16,8 @@ final class TimetableRules {
     // Capture the entire number before checking limits; matching the tail of "101节" yields a wrong lesson.
     private static final Pattern PERIOD_WEEKS_PATTERN = Pattern.compile(
             "(?<![0-9０-９])(?:第\\s*|[（(]?)([0-9０-９]++)(?:\\s*(?:-|－|﹣|~|～|—|–|至|到)\\s*([0-9０-９]++))?"
-                    + "\\s*[节節]\\s*[）)]?\\s*([^/／\\r\\n]*)"
+                    // Slashes can separate week ranges. Only the PDF field reader knows where labels begin.
+                    + "\\s*[节節]\\s*[）)]?\\s*([^\\r\\n]*)"
     );
 
     /** Normalize structural fields only: course names, rooms and teachers retain their printed text. */
@@ -170,8 +171,10 @@ final class TimetableRules {
     }
 
     static boolean weeksOverlap(String left, String right) {
-        WeekParseResult leftResult = parseWeeks(left);
-        WeekParseResult rightResult = parseWeeks(right);
+        return selectionsOverlap(parseWeeks(left), parseWeeks(right));
+    }
+
+    static boolean selectionsOverlap(WeekParseResult leftResult, WeekParseResult rightResult) {
         if (!leftResult.valid || !rightResult.valid) {
             return true;
         }
@@ -187,27 +190,25 @@ final class TimetableRules {
     }
 
     static boolean sameWeekExpression(String left, String right) {
-        WeekParseResult leftResult = parseWeeks(left);
-        WeekParseResult rightResult = parseWeeks(right);
-        if (!leftResult.valid || !rightResult.valid || leftResult.explicit != rightResult.explicit) {
-            return false;
-        }
-        if (!leftResult.explicit) {
-            return true;
-        }
-        for (int week = 1; week <= MAX_WEEK; week++) {
-            if (leftResult.weeks[week] != rightResult.weeks[week]) {
-                return false;
-            }
-        }
-        return true;
+        long a = weekKey(left);
+        return a >= 0 && a == weekKey(right);
     }
 
+    /** Bit zero distinguishes an explicit selection from an unspecified (every-week) rule. */
+    static long weekKey(String expression) {
+        WeekParseResult parsed = parseWeeks(expression);
+        if (!parsed.valid) return -1L;
+        if (!parsed.explicit) return 0L;
+        long key = 1L;
+        for (int week = 1; week <= MAX_WEEK; week++) if (parsed.weeks[week]) key |= 1L << week;
+        return key;
+    }
+
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+
     static String normalizedCourseText(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        if (value == null) return "";
+        return SPACES.matcher(value.trim()).replaceAll(" ").toLowerCase(Locale.ROOT);
     }
 
     static long[] reminderTriggerTimes(

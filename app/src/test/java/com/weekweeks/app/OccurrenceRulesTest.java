@@ -20,6 +20,40 @@ public class OccurrenceRulesTest {
         c.changes.put(TUE,new LessonSchedule.Change(TUE,0,0,0,""));assertEquals(1,term().between(c,NEXT_TUE,NEXT_TUE).size());
         assertFalse(term().active(c,WED)); c.weeks="2"; assertFalse(term().active(c,TUE));
     }
+    @Test public void nextRegularLessonRespectsPartialWeeksExceptionsAndTheStartBoundary() {
+        LessonSchedule term = new LessonSchedule(ScheduleDay.millis(WED), ScheduleDay.millis(20300318));
+        Course c = lesson();
+        long next = ScheduleDay.time(NEXT_TUE, 480);
+        assertEquals(next, term.nextRegularStart(c, MON, 480, ScheduleDay.millis(MON)));
+        assertEquals(next, term.nextRegularStart(c, NEXT_TUE, 480, next - 1));
+        assertEquals(-1, term.nextRegularStart(c, NEXT_TUE, 480, next));
+        c.weeks = "1,3";
+        assertEquals(-1, term.nextRegularStart(c, MON, 480, 0));
+        c.weeks = "2";
+        assertEquals(next, term.nextRegularStart(c, MON, 480, 0));
+        c.changes.put(NEXT_TUE, new LessonSchedule.Change(NEXT_TUE, WED, 2, 3, "Q"));
+        assertEquals(-1, term.nextRegularStart(c, MON, 480, 0));
+        assertEquals(NEXT_TUE, term.between(c, WED, WED).get(0).sourceDate);
+        c.changes.clear(); c.invalidWeeks = true;
+        assertEquals(-1, term.nextRegularStart(c, MON, 480, 0));
+    }
+
+    @Test public void cachedLocalDatesCrossYearDstAndThirtyWeekBoundary() {
+        TimeZone old = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+            int start = 20241229;
+            LessonSchedule term = new LessonSchedule(ScheduleDay.millis(start), ScheduleDay.millis(20250801));
+            Course c = lesson(); c.day = 6;
+            assertEquals(30, term.inTerm(c).size());
+            assertTrue(term.active(c, ScheduleDay.shift(start, 29 * 7)));
+            assertFalse(term.active(c, ScheduleDay.shift(start, 30 * 7)));
+            assertTrue(term.between(c, 20250727, 20250727).isEmpty());
+            assertEquals(ScheduleDay.time(20250316, 150), term.nextRegularStart(c, 20250309, 150, ScheduleDay.millis(20250309)));
+            assertEquals(20250309, term.between(c, 20250309, 20250309).get(0).actualDate);
+        } finally { TimeZone.setDefault(old); }
+    }
+
     @Test public void effectiveLessonAlarmsReplaceOldRoomTimeAndStop(){
         Course c=lesson(); c.changes.put(TUE,new LessonSchedule.Change(TUE,WED,2,2,"B"));
         c.changes.put(NEXT_TUE,new LessonSchedule.Change(NEXT_TUE,0,0,0,""));

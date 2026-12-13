@@ -30,6 +30,27 @@ public class ImportPlannerTest {
         }
     }
 
+    @Test public void indexedMergePreservesFirstMatchWeekSemanticsAndPunctuation() {
+        C first = new C(0, 1, 2, "Lab: A/B", "1-30双周", "old", "Teacher");
+        C second = first.copy();
+        List<C> staged = new ArrayList<>(Arrays.asList(first, second));
+        List<C> rows = Arrays.asList(
+                new C(0, 1, 2, " LAB:   A/B ", "2,4,6,8,10,12,14,16,18,20,22,24,26,28,30", "new", ""),
+                new C(0, 1, 2, "Lab: A/B", "1-28双周", "no week 30", ""),
+                new C(0, 1, 2, "Lab: A/B", "", "implicit", ""),
+                new C(0, 1, 2, "Lab: A/B", "每周", "implicit", ""),
+                new C(0, 1, 2, "Lab: A/B", "1-30", "explicit", ""),
+                new C(0, 1, 2, "Lab: A/B", "31", "invalid", ""),
+                new C(0, 1, 2, "Lab: A/B", "31", "invalid", ""));
+        ImportPlanner.Result result = ImportPlanner.merge(staged, rows, 200, 60, null);
+        assertEquals(5, result.imported);
+        assertEquals(1, result.updated);
+        assertEquals(1, result.skipped.size());
+        assertEquals("new", first.room);
+        assertEquals("Teacher", first.teacher);
+        assertEquals("old", second.room);
+    }
+
     @Test public void newCoursesArePreparedInSequenceAndAppended() {
         List<C> candidate = new ArrayList<>();
         List<C> parsed = Arrays.asList(new C(0, 1, 2, "Math", "1-16", "A1", "Li"),

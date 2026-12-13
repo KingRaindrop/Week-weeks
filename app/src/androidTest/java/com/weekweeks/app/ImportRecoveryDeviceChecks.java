@@ -35,6 +35,25 @@ final class ImportRecoveryDeviceChecks {
     @SuppressWarnings("unchecked") private static List<Dialog> dialogs(Activity a) throws Exception {
         return (List<Dialog>) field(a, "ownedDialogs");
     }
+    static ImportReviewList preview(Dialog dialog) {
+        ImportReviewList list = dialog.getWindow().getDecorView().findViewWithTag("import:review");
+        check(list != null && list.isShown(), "Interactive preview not visible");
+        return list;
+    }
+    // Read the actual adapter for off-screen rows, not a separate, independently generated summary.
+    static String previewText(ImportReviewList list) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < list.getCount(); i++) appendText(list.getAdapter().getView(i, null, list), text);
+        return text.toString();
+    }
+    private static void appendText(android.view.View view, StringBuilder text) {
+        if (view.getVisibility() != android.view.View.VISIBLE) return;
+        if (view instanceof TextView) text.append(((TextView) view).getText()).append('\n');
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) appendText(group.getChildAt(i), text);
+        }
+    }
     static void run(Instrumentation i) throws Throwable {
         check("com.weekweeks.app.audit".equals(i.getTargetContext().getPackageName()), "Isolated audit package required");
         Activity a = i.startActivitySync(new Intent(i.getTargetContext(), MainActivity.class)
@@ -67,9 +86,8 @@ final class ImportRecoveryDeviceChecks {
             ui(i, () -> {
                 check(dialogs(a).size() == 1, "Queued review not shown");
                 AlertDialog review = (AlertDialog) dialogs(a).get(0);
-                TextView message = review.findViewById(android.R.id.message);
-                check(message != null, "No visible import preview text");
-                previewMessage[0] = message.getText().toString();
+                ImportReviewList list = preview(review);
+                previewMessage[0] = previewText(list);
                 check(previewMessage[0].contains(a.getString(R.string.import_preview_totals, 1, 1, 1)),
                         "Preview did not classify each row by the merge result");
                 check(previewMessage[0].contains(a.getString(R.string.import_preview_room,
@@ -83,7 +101,7 @@ final class ImportRecoveryDeviceChecks {
                 set(a, "storageLocked", true);
                 review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
                 check(review.isShowing(), "Failed import dismissed its review");
-                check(previewMessage[0].contentEquals(message.getText()), "Failed import changed the reviewed decisions");
+                check(previewMessage[0].equals(previewText(list)), "Failed import changed the reviewed decisions");
                 check(((ImportFlowState) field(a, "importFlow")).canSubmit(), "Failed import erased payload");
                 set(a, "storageLocked", false);
             });
@@ -96,8 +114,8 @@ final class ImportRecoveryDeviceChecks {
                 Activity r = restored[0];
                 check(dialogs(r).size() == 1 && dialogs(r).get(0).isShowing(), "Visible review not restored");
                 check(((ImportFlowState)field(r, "importFlow")).items().get(0).name.equals("Recovery audit"), "Review payload lost");
-                TextView message = dialogs(r).get(0).findViewById(android.R.id.message);
-                check(message != null && previewMessage[0].contentEquals(message.getText()),
+                ImportReviewList restoredList = preview(dialogs(r).get(0));
+                check(previewMessage[0].equals(previewText(restoredList)),
                         "Restored preview differed from the reviewed candidate");
                 EditText start = new EditText(r); start.setText("2026-09-01");
                 EditText end = new EditText(r); end.setText("2027-01-31");
@@ -111,6 +129,77 @@ final class ImportRecoveryDeviceChecks {
                     CalendarSetupDialog.State roundtrip = CalendarSetupDialog.State.restore(editor.capture().save());
                     check(roundtrip != null && "2026-09-01".equals(roundtrip.start) && "2027-01-31".equals(roundtrip.end), "Calendar dates not saved");
                 } finally { editor.closeChild(); editor.dialog.dismiss(); }
+                restoredList.setSelectionFromTop(1, 0);
+            });
+            i.waitForIdleSync();
+            ui(i, () -> {
+                Activity r = restored[0];
+                ImportReviewList list = preview(dialogs(r).get(0));
+                android.widget.CheckBox box = list.findViewWithTag("import:check:0");
+                check(box != null && box.isChecked() && box.performClick(), "Cannot exclude a real row");
+                check(!((ImportFlowState)field(r, "importFlow")).selected(0), "Wrong exclusion index");
+                check(previewText(list).contains(r.getString(R.string.import_preview_totals, 1, 0, 1)),
+                        "Exclusion did not replay the remaining rows in order");
+                list.setSelectionFromTop(2, 0);
+            });
+            i.waitForIdleSync();
+            ui(i, () -> {
+                ImportReviewList list = preview(dialogs(restored[0]).get(0));
+                TextView row = list.findViewWithTag("import:row:1");
+                check(row != null && ((android.view.View) row.getParent()).performClick(), "Cannot edit a row");
+            });
+            i.waitForIdleSync();
+            ui(i, () -> {
+                Activity r = restored[0];
+                AlertDialog dialog = (AlertDialog) dialogs(r).get(0);
+                android.view.View root = dialog.getWindow().getDecorView();
+                EditText weeks = root.findViewWithTag("import:edit:weeks");
+                EditText name = root.findViewWithTag("import:edit:name");
+                check(weeks != null && name != null, "Edit dialog not visible");
+                name.setText("Revised QA"); weeks.setText("1-31");
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                check(dialog.isShowing() && weeks.getError() != null, "Invalid edit applied");
+                check(((ImportFlowState) field(r, "importFlow")).items().get(1).name.equals("Recovery audit"),
+                        "Unconfirmed edit leaked into reviewed rows");
+            });
+            Activity before = restored[0];
+            // waitForMonitorWithTimeout consumes the monitor, so the second recreation needs its own.
+            monitor = i.addMonitor(MainActivity.class.getName(), null, false);
+            ui(i, before::recreate);
+            Activity editing = i.waitForMonitorWithTimeout(monitor, 10000);
+            check(editing != null && editing != before, "No recreated row editor");
+            restored[0] = editing;
+            i.waitForIdleSync();
+            ui(i, () -> {
+                Activity r = restored[0];
+                AlertDialog dialog = (AlertDialog) dialogs(r).get(0);
+                android.view.View root = dialog.getWindow().getDecorView();
+                EditText weeks = root.findViewWithTag("import:edit:weeks");
+                EditText name = root.findViewWithTag("import:edit:name");
+                check(weeks != null && "1-31".contentEquals(weeks.getText()) && "Revised QA".contentEquals(name.getText()),
+                        "Recreation dropped a partially invalid draft");
+                weeks.setText("1-4周/9-12周");
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            i.waitForIdleSync();
+            ui(i, () -> {
+                Activity r = restored[0];
+                AlertDialog review = (AlertDialog) dialogs(r).get(0);
+                String text = previewText(preview(review));
+                check(text.contains("Revised QA") && text.contains("1-4周/9-12周")
+                                && text.contains(r.getString(R.string.import_review_omitted, 1))
+                                && text.contains(r.getString(R.string.import_preview_totals, 2, 0, 0)),
+                        "Review did not replan the edited selection");
+                review.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            });
+            i.waitForIdleSync();
+            ui(i, () -> {
+                Activity r = restored[0];
+                check(dialogs(r).isEmpty(), "Cancelled review still visible");
+                for (Object item : (List<?>) field(r, "courses")) {
+                    Course c = (Course) item;
+                    check(!"Revised QA".equals(c.name) && !"Recovery audit".equals(c.name), "Cancel published rows");
+                }
             });
         } finally {
             if (monitor != null) i.removeMonitor(monitor);

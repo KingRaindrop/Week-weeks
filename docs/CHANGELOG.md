@@ -4,6 +4,17 @@
 
 ---
 
+## v1.2.12
+
+源码和正式 APK 版本为 `1.2.12` / `versionCode 15`。下载：[Week weeks 1.2.12 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.12/week-weeks-1.2.12.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.12)。
+
+- 导入前可逐条勾选和编辑课程，预览会重新计算新增、更新、跳过和时间冲突。旋转屏幕后保留勾选、编辑草稿和浏览位置。
+- 文字型 PDF 导入可以区分课名、教室和分段周次中的斜杠，减少相邻课程的字段串联。无法解析或字段过长的记录会按原因提示，不再截断后导入。
+- 修改重复日程的其他日期时，保留当前仍有效、已到点但尚未送达的提醒。保存后定位到实际有日程的日期；全部取消的系列仍可编辑，不再显示为待办。
+- 减少长列表勾选、课表日期计算和隐藏页面刷新时的重复工作。
+
+Debug 和 Release 各通过 449 项单元测试；Lint 各 0 错误、7 项既有警告。MuMu 隔离包通过 10 组设备测试，包含 200 门课的导入预览、页面重建与提醒回调。延迟回调采用模拟时序，不代表真机省电模式下的送达保证。
+
 ## v1.2.11
 
 源码和正式 APK 版本为 `1.2.11` / `versionCode 14`。下载：[Week weeks 1.2.11 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.11/week-weeks-1.2.11.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.11)。

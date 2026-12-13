@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_preview_totals">New: %1$d · Updated: %2$d · Skipped: %3$d</string>
-    <string name="import_preview_order">Rows are applied in source order. Later rows may update a course matched earlier.</string>
+    <string name="import_preview_totals">New: %1$d · Updates: %2$d · Duplicates: %3$d</string>
+    <string name="import_preview_order">Tap a class to edit it. Uncheck to exclude it. Rows merge in source order; later rows can update earlier ones.</string>
     <string name="import_preview_add">New</string>
     <string name="import_preview_update">Update</string>
     <string name="import_preview_skip_exists">Skip: course already exists; no changes</string>
@@ -10,4 +10,19 @@
     <string name="import_preview_teacher">Teacher: %1$s</string>
     <string name="import_preview_empty_field">Not set</string>
     <string name="import_preview_value_change">%1$s → %2$s</string>
+    <string name="import_review_current">Your timetable is up to date</string>
+    <string name="import_review_excluded">Excluded</string>
+    <string name="import_review_toggle">Include %1$s</string>
+    <string name="import_review_edit">Edit</string>
+    <string name="import_review_stats">Show breakdown</string>
+    <string name="import_review_blank_weeks">No weeks specified. This class will repeat every week.</string>
+    <string name="import_review_rejected">Excluded due to parsing errors: %1$d</string>
+    <string name="import_review_period">Invalid periods: %1$d</string>
+    <string name="import_review_weekday">Unknown weekday: %1$d</string>
+    <string name="import_review_name">Missing course name: %1$d</string>
+    <string name="import_review_weeks">Invalid teaching weeks: %1$d</string>
+    <string name="import_review_long">Name, room or teacher over 60 characters: %1$d</string>
+    <string name="import_review_limit">Over the course limit: %1$d</string>
+    <string name="import_review_omitted">Unchecked: %1$d</string>
+    <string name="import_review_fields">On updates, blank room and teacher fields keep their previous values.</string>
 </resources>
