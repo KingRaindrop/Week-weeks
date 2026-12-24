@@ -37,10 +37,10 @@ final class ImportChainDeviceChecks {
                     call(activity, "showPeriodSettingsDialog", new Class<?>[0]);
                     check(owned(activity).size() == 1, "Period settings not owned");
                     Dialog settings = owned(activity).get(0);
-                    PdfCourseParser.ParsedCourse parsed = new PdfCourseParser.ParsedCourse();
+                    ParsedCourse parsed = new ParsedCourse();
                     parsed.day = 0; parsed.period = 1; parsed.endPeriod = 1;
                     parsed.name = "Import chain audit"; parsed.weeks = "1-16";
-                    List<PdfCourseParser.ParsedCourse> items = new ArrayList<>();
+                    List<ParsedCourse> items = new ArrayList<>();
                     items.add(parsed);
                     call(activity, "parsedAndShowCourses", new Class<?>[]{List.class, String.class, Uri.class},
                             items, "PDF", null);

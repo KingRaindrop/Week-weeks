@@ -12,15 +12,21 @@ import androidx.core.view.ViewCompat;
 
 /** Rejects oversized timetable input without replacing the current draft. */
 @SuppressLint("ViewConstructor") // Created by the import sheet with its inline error callback, never inflated.
-final class PasteImportField extends AppCompatEditText {
+class PasteImportField extends AppCompatEditText {
     private final Runnable onTooLong;
+    private final int limit;
 
     PasteImportField(Context context, Runnable onTooLong) {
+        this(context, TextTimetableParser.MAX_TEXT_CHARS, onTooLong);
+    }
+
+    PasteImportField(Context context, int limit, Runnable onTooLong) {
         super(context);
+        this.limit = limit;
         this.onTooLong = onTooLong;
         setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
             int retained = dest.length() - (dend - dstart);
-            if (BoundedPaste.fits(retained, end - start)) return null;
+            if (end == start || BoundedPaste.fits(retained, end - start, limit)) return null;
             onTooLong.run();
             // Returning an empty string here would DELETE any selected part of the draft.
             return dest.subSequence(dstart, dend);
@@ -56,7 +62,7 @@ final class PasteImportField extends AppCompatEditText {
         }
         int retained = draft.length() - (end - start);
         // Only paste text; file/URI import is handled by the separate document picker.
-        String value = BoundedPaste.join(retained, clip.getItemCount(), i -> clip.getItemAt(i).getText());
+        String value = BoundedPaste.join(retained, clip.getItemCount(), i -> clip.getItemAt(i).getText(), limit);
         if (value == null) {
             onTooLong.run();
             return true;

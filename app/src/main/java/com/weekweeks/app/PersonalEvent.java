@@ -100,30 +100,30 @@ final class PersonalEvent {
     /** Validation shared by the editor and the loader. Returns null when valid. */
     String validate() {
         if (title == null || title.trim().isEmpty()) {
-            return UiLang.t("请填写日程标题", "請填寫日程標題", "Enter an event title");
+            return UiLanguage.t("请填写日程标题", "請填寫日程標題", "Enter an event title");
         }
         if (title.length() > MAX_TITLE) {
-            return UiLang.t("标题最多 " + MAX_TITLE + " 个字", "標題最多 " + MAX_TITLE + " 個字",
+            return UiLanguage.t("标题最多 " + MAX_TITLE + " 个字", "標題最多 " + MAX_TITLE + " 個字",
                     "Title can be at most " + MAX_TITLE + " characters");
         }
         if (location != null && location.length() > MAX_LOCATION) {
-            return UiLang.t("地点最多 " + MAX_LOCATION + " 个字", "地點最多 " + MAX_LOCATION + " 個字",
+            return UiLanguage.t("地点最多 " + MAX_LOCATION + " 个字", "地點最多 " + MAX_LOCATION + " 個字",
                     "Location can be at most " + MAX_LOCATION + " characters");
         }
         if (note != null && note.length() > MAX_NOTE) {
-            return UiLang.t("备注最多 " + MAX_NOTE + " 个字", "備註最多 " + MAX_NOTE + " 個字",
+            return UiLanguage.t("备注最多 " + MAX_NOTE + " 个字", "備註最多 " + MAX_NOTE + " 個字",
                     "Note can be at most " + MAX_NOTE + " characters");
         }
-        if (!validDate(year, month, day)) return UiLang.t("日期无效", "日期無效", "Invalid date");
+        if (!validDate(year, month, day)) return UiLanguage.t("日期无效", "日期無效", "Invalid date");
         if (startMinutes < 0 || startMinutes >= 24 * 60) {
-            return UiLang.t("开始时间无效", "開始時間無效", "Invalid start time");
+            return UiLanguage.t("开始时间无效", "開始時間無效", "Invalid start time");
         }
         if (endMinutes != NO_END && (endMinutes <= startMinutes || endMinutes >= 24 * 60)) {
-            return UiLang.t("结束时间必须晚于开始时间，且在当天内", "結束時間必須晚於開始時間，且在當天內",
+            return UiLanguage.t("结束时间必须晚于开始时间，且在当天内", "結束時間必須晚於開始時間，且在當天內",
                     "End time must be after the start time and on the same day");
         }
         if (remindMinutes != NO_REMINDER && (remindMinutes < 0 || remindMinutes > MAX_LEAD_MINUTES)) {
-            return UiLang.t("提前提醒需在 0~" + MAX_LEAD_MINUTES + " 分钟之间",
+            return UiLanguage.t("提前提醒需在 0~" + MAX_LEAD_MINUTES + " 分钟之间",
                     "提前提醒需在 0~" + MAX_LEAD_MINUTES + " 分鐘之間",
                     "Reminder lead time must be 0–" + MAX_LEAD_MINUTES + " minutes");
         }
@@ -135,12 +135,12 @@ final class PersonalEvent {
         String error = validate();
         if (error != null) return error;
         if (!localTimeExists(startMinutes)) {
-            return UiLang.t("所选日期的开始时间在当前时区不存在，请调整时间",
+            return UiLanguage.t("所选日期的开始时间在当前时区不存在，请调整时间",
                     "所選日期的開始時間在目前時區不存在，請調整時間",
                     "The start time does not exist on this date in the current time zone. Choose another time.");
         }
         if (endMinutes != NO_END && !localTimeExists(endMinutes)) {
-            return UiLang.t("所选日期的结束时间在当前时区不存在，请调整时间",
+            return UiLanguage.t("所选日期的结束时间在当前时区不存在，请调整时间",
                     "所選日期的結束時間在目前時區不存在，請調整時間",
                     "The end time does not exist on this date in the current time zone. Choose another time.");
         }
@@ -208,34 +208,34 @@ final class PersonalEvent {
     }
 
     static String remindLabel(int minutes) {
-        if (minutes < 0) return UiLang.t("不提醒", "不提醒", "No reminder");
-        if (minutes == 0) return UiLang.t("开始时提醒", "開始時提醒", "At start time");
+        if (minutes < 0) return UiLanguage.t("不提醒", "不提醒", "No reminder");
+        if (minutes == 0) return UiLanguage.t("开始时提醒", "開始時提醒", "At start time");
         String duration = durationLabel(minutes);
-        return UiLang.t("提前 " + duration, "提前 " + duration, duration + " before");
+        return UiLanguage.t("提前 " + duration, "提前 " + duration, duration + " before");
     }
 
     /** Notification text: "10 分钟后开始", "1 天后开始", "现在开始". */
     static String startsInLabel(int minutes) {
-        if (minutes <= 0) return UiLang.t("现在开始", "現在開始", "Starting now");
+        if (minutes <= 0) return UiLanguage.t("现在开始", "現在開始", "Starting now");
         String duration = durationLabel(minutes);
-        return UiLang.t(duration + "后开始", duration + "後開始", "Starts in " + duration);
+        return UiLanguage.t(duration + "后开始", duration + "後開始", "Starts in " + duration);
     }
 
     private static String durationLabel(int minutes) {
         if (minutes % 1440 == 0) {
             int days = minutes / 1440;
-            return UiLang.t(days + " 天", days + " 天", days + (days == 1 ? " day" : " days"));
+            return UiLanguage.t(days + " 天", days + " 天", days + (days == 1 ? " day" : " days"));
         }
         if (minutes % 60 == 0) {
             int hours = minutes / 60;
-            return UiLang.t(hours + " 小时", hours + " 小時", hours + " hr");
+            return UiLanguage.t(hours + " 小时", hours + " 小時", hours + " hr");
         }
         if (minutes > 60) {
             int hours = minutes / 60;
             int rest = minutes % 60;
-            return UiLang.t(hours + " 小时 " + rest + " 分钟", hours + " 小時 " + rest + " 分鐘",
+            return UiLanguage.t(hours + " 小时 " + rest + " 分钟", hours + " 小時 " + rest + " 分鐘",
                     hours + " hr " + rest + " min");
         }
-        return UiLang.t(minutes + " 分钟", minutes + " 分鐘", minutes + " min");
+        return UiLanguage.t(minutes + " 分钟", minutes + " 分鐘", minutes + " min");
     }
 }

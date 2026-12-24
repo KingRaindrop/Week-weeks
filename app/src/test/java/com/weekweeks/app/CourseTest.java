@@ -6,7 +6,7 @@ import static org.junit.Assert.*;
 
 /** Behavioral contract for the extracted model; intentionally independent of Android and MainActivity. */
 public class CourseTest {
-    @After public void resetLanguage() { UiLang.set(UiLang.HANS); }
+    @After public void resetLanguage() { UiLanguage.set(UiLanguage.HANS); }
 
     @Test public void defaultsMatchTheOriginalNestedModel() {
         Course course = new Course();
@@ -114,7 +114,7 @@ public class CourseTest {
     }
 
     @Test public void simplifiedPeriodAndBadgeTextMatchExistingWording() {
-        UiLang.set(UiLang.HANS);
+        UiLanguage.set(UiLanguage.HANS);
         Course course = new Course(); course.period = 3; course.endPeriod = 3;
         assertEquals("第3节", course.periodLabel());
         assertEquals("第\n3\n节", course.periodBadgeText());
@@ -124,7 +124,7 @@ public class CourseTest {
     }
 
     @Test public void traditionalPeriodAndBadgeTextMatchExistingWording() {
-        UiLang.set(UiLang.HANT);
+        UiLanguage.set(UiLanguage.HANT);
         Course course = new Course(); course.period = 2; course.endPeriod = 2;
         assertEquals("第2節", course.periodLabel());
         assertEquals("第\n2\n節", course.periodBadgeText());
@@ -134,7 +134,7 @@ public class CourseTest {
     }
 
     @Test public void englishPeriodAndBadgeTextPreserveEnDash() {
-        UiLang.set(UiLang.EN);
+        UiLanguage.set(UiLanguage.EN);
         Course course = new Course(); course.period = 7; course.endPeriod = 7;
         assertEquals("Period 7", course.periodLabel());
         assertEquals("Period\n7", course.periodBadgeText());
@@ -147,7 +147,7 @@ public class CourseTest {
     }
 
     @Test public void secondaryTextPreservesFieldOrderSeparatorAndWhitespace() {
-        UiLang.set(UiLang.HANS);
+        UiLanguage.set(UiLanguage.HANS);
         Course course = new Course();
         course.weeks = "1-16周"; course.room = " A101 "; course.teacher = "Li";
         assertEquals("1-16周 ·  A101  · Li", course.secondaryText());
@@ -159,15 +159,15 @@ public class CourseTest {
 
     @Test public void secondaryFallbackAndWarningAreLocalized() {
         Course course = new Course();
-        UiLang.set(UiLang.HANS);
+        UiLanguage.set(UiLanguage.HANS);
         assertEquals("暂无上课周、地点和老师信息", course.secondaryText());
         course.invalidWeeks = true;
         assertEquals("⚠ 上课周格式需修正", course.secondaryText());
-        UiLang.set(UiLang.HANT);
+        UiLanguage.set(UiLanguage.HANT);
         assertEquals("⚠ 上課週格式需修正", course.secondaryText());
         course.invalidWeeks = false;
         assertEquals("暫無上課週、地點和老師資訊", course.secondaryText());
-        UiLang.set(UiLang.EN);
+        UiLanguage.set(UiLanguage.EN);
         assertEquals("No weeks, location or teacher", course.secondaryText());
         course.invalidWeeks = true;
         assertEquals("⚠ Weeks need fixing", course.secondaryText());

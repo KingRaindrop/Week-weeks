@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_image_too_large">課表圖片過大，無法在目前的裝置上產生。</string>
+    <string name="export_image_write_error">無法寫入課表圖片，請檢查儲存位置。</string>
+</resources>

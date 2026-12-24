@@ -75,8 +75,8 @@ public class DarkUiPaletteTest {
     }
 
     @Test public void darkModeViewsUseUnifiedTokensAndContrastSafeInk() throws Exception {
-        String sheet = readMainSource("java/com/weekweeks/app/PastelCourseSheet.java");
-        String timetable = readMainSource("java/com/weekweeks/app/PastelTimetableView.java");
+        String sheet = readMainSource("java/com/weekweeks/app/CourseBottomSheet.java");
+        String timetable = readMainSource("java/com/weekweeks/app/TimetableView.java");
         String activity = readMainSource("java/com/weekweeks/app/MainActivity.java");
         assertTrue(sheet.contains("DarkUiPalette.chipInk(coral, dark)"));
         assertTrue(timetable.contains("DarkUiPalette.chipInk(coral, dark)"));
@@ -87,9 +87,9 @@ public class DarkUiPaletteTest {
     }
 
     @Test public void selectedSwatchNameKeepsReadableLightModeInk() throws Exception {
-        String sheet = readMainSource("java/com/weekweeks/app/PastelCourseSheet.java");
+        String sheet = readMainSource("java/com/weekweeks/app/CourseBottomSheet.java");
         assertTrue(sheet.contains("text(name, 11, selected && dark ? coral : ink, selected)"));
-        assertTrue(sheet.contains("ink = palette.text"));
+        assertTrue(readMainSource("java/com/weekweeks/app/PlannerViewStyle.java").contains("ink = palette.text"));
         UiSemanticPalette palette = UiSemanticPalette.of(false, UiAccentPalette.COLORS[0][0]);
         assertTrue(CoursePalette.contrast(palette.text, palette.inset) >= 4.5);
     }
@@ -113,15 +113,15 @@ public class DarkUiPaletteTest {
     }
 
     @Test public void everyNewNameIsLocalizedAndIndicesAreAppended() {
-        int before = UiLang.current();
+        int before = UiLanguage.current();
         try {
-            for (int language : new int[]{UiLang.HANS, UiLang.HANT, UiLang.EN}) {
-                UiLang.set(language);
+            for (int language : new int[]{UiLanguage.HANS, UiLanguage.HANT, UiLanguage.EN}) {
+                UiLanguage.set(language);
                 for (int i = 16; i < 22; i++) assertFalse(UiAccentPalette.name(i).isEmpty());
             }
-            UiLang.set(UiLang.EN);
+            UiLanguage.set(UiLanguage.EN);
             assertEquals("Mist Blue", UiAccentPalette.name(16));
             assertEquals("Oat Tea", UiAccentPalette.name(21));
-        } finally { UiLang.set(before); }
+        } finally { UiLanguage.set(before); }
     }
 }

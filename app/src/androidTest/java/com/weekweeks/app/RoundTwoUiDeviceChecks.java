@@ -17,7 +17,7 @@ final class RoundTwoUiDeviceChecks {
     private enum Kind { COURSE, EVENT, PASTE }
     private final Instrumentation test;
     private final Activity activity;
-    private PastelCourseSheet sheet;
+    private CourseBottomSheet sheet;
     private int saves, deletes;
     private PersonalEvent savedEvent;
 
@@ -48,10 +48,18 @@ final class RoundTwoUiDeviceChecks {
         }
     }
 
+    private String checkCourseWeeks(String expected, String message) throws Exception {
+        String actual = inputs(Kind.COURSE)[1].getText().toString();
+        check(TimetableRules.sameWeekExpression(expected, actual),
+                message + " (expected " + expected + ", displayed " + actual + ")");
+        return actual;
+    }
+
     private void temporaryWeeks() throws Throwable {
         Bundle[] state = {null};
         ui(() -> {
             openCourse(null, false, 4);
+            String initial = checkCourseWeeks("1-16", "Wrong initial course weeks");
             click(parent(Kind.COURSE), R.string.sheet_temporary_chip);
             View row = (View) field(sheet, "activeTemporaryRow");
             TextView plus = findText(row, "+");
@@ -60,12 +68,16 @@ final class RoundTwoUiDeviceChecks {
             state[0] = sheet.captureCourseEditorState();
             check(state[0].getBoolean("temporary_visible"), "Expanded temporary week chooser was not captured");
             check(state[0].getInt("temporary_count") == 4, "Tentative four-week duration was not captured");
-            check("1-16周".contentEquals(inputs(Kind.COURSE)[1].getText()), "Tentative count applied without confirmation");
+            check(initial.contentEquals(inputs(Kind.COURSE)[1].getText())
+                            && initial.equals(state[0].getString("input1")),
+                    "Tentative count changed the visible or saved draft without confirmation");
             sheet.dismissForDestroy();
         });
         test.waitForIdleSync();
         ui(() -> {
             openCourse(state[0], false, 5); // The real teaching week advanced while the draft was suspended.
+            check(state[0].getString("input1").equals(checkCourseWeeks("1-16", "Restore applied a tentative count")),
+                    "Restore rewrote the original week text");
             View row = (View) field(sheet, "activeTemporaryRow");
             check(row.getVisibility() == View.VISIBLE, "Temporary week chooser collapsed after restore");
             check(findText(row, "4") != null, "Temporary duration reset after restore");
@@ -73,7 +85,7 @@ final class RoundTwoUiDeviceChecks {
                     "A resumed draft silently changed its original starting week");
             TextView apply = findText(row, activity.getString(R.string.sheet_apply));
             check(apply != null && apply.performClick(), "Temporary week apply is missing");
-            check("4-7周".contentEquals(inputs(Kind.COURSE)[1].getText()), "Restored temporary selection applied wrong weeks");
+            checkCourseWeeks("4-7", "Restored temporary selection applied wrong weeks");
             check(sheet.captureCourseEditorState().getBoolean("temporary_visible") == false,
                     "Applied temporary chooser should remain collapsed after restore");
             check(saves == 0, "Tentative week choice must never save a course");
@@ -129,11 +141,11 @@ final class RoundTwoUiDeviceChecks {
             TextView all = findText(parent(Kind.COURSE).getWindow().getDecorView(),
                     activity.getString(R.string.sheet_weeks_all_chip, TimetableRules.MAX_WEEK));
             check(all != null && all.performClick(), "Legacy-term shortcut did not use the supported range");
-            check(TimetableRules.parseWeeks(inputs(Kind.COURSE)[1].getText().toString()).valid, "All-weeks shortcut generated invalid weeks");
+            checkCourseWeeks("1-30", "All-weeks shortcut selected the wrong range");
             click(parent(Kind.COURSE), R.string.sheet_odd_weeks);
-            check(TimetableRules.parseWeeks(inputs(Kind.COURSE)[1].getText().toString()).valid, "Odd-week shortcut generated invalid weeks");
+            checkCourseWeeks("1,3,5,7,9,11,13,15,17,19,21,23,25,27,29", "Odd-week shortcut selected the wrong weeks");
             click(parent(Kind.COURSE), R.string.sheet_even_weeks);
-            check(TimetableRules.parseWeeks(inputs(Kind.COURSE)[1].getText().toString()).valid, "Even-week shortcut generated invalid weeks");
+            checkCourseWeeks("2,4,6,8,10,12,14,16,18,20,22,24,26,28,30", "Even-week shortcut selected the wrong weeks");
             click(parent(Kind.COURSE), R.string.sheet_temporary_chip);
             View row = (View) field(sheet, "activeTemporaryRow");
             TextView plus = findText(row, "+");
@@ -141,7 +153,7 @@ final class RoundTwoUiDeviceChecks {
             for (int i = 0; i < 10; i++) plus.performClick();
             TextView apply = findText(row, activity.getString(R.string.sheet_apply));
             check(apply != null && apply.performClick(), "Legacy temporary apply missing");
-            check("29-30周".contentEquals(inputs(Kind.COURSE)[1].getText()), "Temporary range exceeded parser limit");
+            checkCourseWeeks("29-30", "Temporary range exceeded parser limit");
             sheet.dismissForDestroy();
         });
         test.waitForIdleSync();
@@ -158,9 +170,10 @@ final class RoundTwoUiDeviceChecks {
         test.waitForIdleSync();
         ui(() -> {
             openCourse(null, false, 1, 1, "1周");
+            String initial = checkCourseWeeks("1", "Wrong single-week draft");
             TextView even = findText(parent(Kind.COURSE).getWindow().getDecorView(), activity.getString(R.string.sheet_even_weeks));
             check(even != null && !even.isEnabled(), "A one-week term offered an impossible even-week range");
-            check("1周".contentEquals(inputs(Kind.COURSE)[1].getText()), "Disabled even-week shortcut changed the draft");
+            check(initial.contentEquals(inputs(Kind.COURSE)[1].getText()), "Disabled even-week shortcut changed the draft");
             sheet.dismissForDestroy();
         });
         test.waitForIdleSync();
@@ -236,7 +249,7 @@ final class RoundTwoUiDeviceChecks {
 
     private void open(Kind kind, Bundle state, boolean editing) {
         if (kind == Kind.COURSE) { openCourse(state, editing, 4); return; }
-        sheet = new PastelCourseSheet(activity, false, null);
+        sheet = new CourseBottomSheet(activity, false, null);
         if (kind == Kind.EVENT) {
             PersonalEvent event = event(false);
             sheet.showEventEditor(editing, event, candidate -> { saves++; savedEvent = candidate.copy(); return null; },
@@ -251,8 +264,8 @@ final class RoundTwoUiDeviceChecks {
     }
 
     private void openCourse(Bundle state, boolean editing, int currentWeek, int totalWeeks, String weeks) {
-        sheet = new PastelCourseSheet(activity, false, null);
-        PastelCourseSheet.Draft draft = new PastelCourseSheet.Draft();
+        sheet = new CourseBottomSheet(activity, false, null);
+        CourseBottomSheet.Draft draft = new CourseBottomSheet.Draft();
         draft.name = "Audit course"; draft.weeks = weeks; draft.color = 0xFF347B80;
         sheet.showEditor(editing, draft, Arrays.asList("08:00-08:45", "08:55-09:40"),
                 new int[]{draft.color}, new String[]{"Audit"}, totalWeeks, currentWeek,
@@ -260,7 +273,7 @@ final class RoundTwoUiDeviceChecks {
     }
 
     private void openExpired(Bundle state) {
-        sheet = new PastelCourseSheet(activity, false, null);
+        sheet = new CourseBottomSheet(activity, false, null);
         sheet.showEventEditor(false, event(true), candidate -> { saves++; savedEvent = candidate.copy(); return null; },
                 null, state, null);
     }

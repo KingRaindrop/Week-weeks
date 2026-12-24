@@ -186,9 +186,9 @@ public class ImportPlannerTest {
     }
 
     @Test public void requiredPeriodsUsesLatestEnd() {
-        PdfCourseParser.ParsedCourse a = new PdfCourseParser.ParsedCourse();
+        ParsedCourse a = new ParsedCourse();
         a.endPeriod = 4;
-        PdfCourseParser.ParsedCourse b = new PdfCourseParser.ParsedCourse();
+        ParsedCourse b = new ParsedCourse();
         b.endPeriod = 11;
         assertEquals(11, ImportPlanner.requiredPeriods(Arrays.asList(a, b)));
         assertEquals(0, ImportPlanner.requiredPeriods(new ArrayList<>()));
@@ -198,7 +198,7 @@ public class ImportPlannerTest {
         C existing = new C(0, 1, 2, "Math", "每周", "A101", "Li");
         TextTimetableParser.Result parsed = TextTimetableParser.parse("Math | Mon | 1-2", 20, 200);
         assertTrue(parsed.errors.toString(), parsed.errors.isEmpty());
-        PdfCourseParser.ParsedCourse row = parsed.courses.get(0);
+        ParsedCourse row = parsed.courses.get(0);
         C incoming = new C(row.day, row.period, row.endPeriod, row.name, row.weeks, row.room, row.teacher);
         ImportPlanner.Result result = ImportPlanner.merge(new ArrayList<>(Arrays.asList(existing)),
                 Arrays.asList(incoming), 200, 60, null);

@@ -4,6 +4,6 @@
     <string name="display_mode_title">Mode selection</string>
     <string name="display_mode_timetable">Timetable mode</string>
     <string name="display_mode_agenda">Agenda mode</string>
-    <string name="display_mode_combined">Combined mode</string>
+    <string name="display_mode_combined">Courses and events</string>
     <string name="display_mode_save_failed">Could not save the mode. Please try again.</string>
 </resources>

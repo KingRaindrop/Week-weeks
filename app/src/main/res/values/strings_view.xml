@@ -13,11 +13,11 @@
     <string name="view_empty_default">还没有课程，长按空白格添加</string>
     <string name="view_title_timetable">课程表</string>
     <string name="view_title_agenda">日程表</string>
-    <string name="view_title_combined">课日程表</string>
+    <string name="view_title_combined">课程与日程</string>
     <string name="view_title_cycle_desc">当前：%1$s。切换到%2$s</string>
     <string name="view_import_timetable">导入课表</string>
-    <string name="view_switch_light">切换到亮色模式</string>
-    <string name="view_switch_dark">切换到暗色模式</string>
+    <string name="view_switch_light">切换到浅色模式</string>
+    <string name="view_switch_dark">切换到深色模式</string>
     <string name="view_timetable_settings">课表设置</string>
     <string name="view_status_schedule">课程安排</string>
     <string name="view_status_preview">课表预览</string>
@@ -34,9 +34,9 @@
     <string name="view_next_week">下一周</string>
     <string name="view_this_week">本周</string>
     <string name="view_this_week_short">本周</string>
-    <string name="view_pick_week_desc">选择日期查看所在周，支持学期外日程</string>
+    <string name="view_pick_week_desc">%1$s。点按选周，左滑看下一周，右滑看上一周。</string>
     <string name="view_back_to_this_week">回到本周</string>
-    <string name="view_tab_mine">我的</string>
+    <string name="view_tab_mine">我的日程</string>
     <string name="view_teaching_week">教学周</string>
     <string name="view_untitled_course">未命名课程</string>
     <string name="view_untitled_event">未命名日程</string>
@@ -55,7 +55,6 @@
     <string name="view_spoken_pair">%1$s%2$s</string>
     <string name="view_open_settings">前往设置</string>
     <string name="view_add_course">添加课程</string>
-    <string name="view_finished">已上完</string>
     <string name="view_add_event_button">＋ 添加日程</string>
     <string name="view_add_event">添加日程</string>
     <string name="view_event_badge">日程</string>
@@ -71,8 +70,6 @@
     <string name="view_toast_storage">存储暂不可用，请在设置中检查</string>
     <string name="view_time_unset">时间待设置</string>
     <string name="view_now_clock">现在 %1$02d:%2$02d</string>
-    <string name="view_discard_title">放弃未保存的修改？</string>
-    <string name="view_discard_message">课程修改尚未保存，退出后将丢弃本次修改。</string>
     <string name="view_reminder_default_event">日程</string>
     <string name="view_reminder_default_course">下一节课</string>
     <string name="view_reminder_title_event">日程提醒</string>

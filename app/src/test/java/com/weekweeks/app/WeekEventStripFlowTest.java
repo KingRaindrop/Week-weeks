@@ -9,7 +9,7 @@ import static org.junit.Assert.assertTrue;
 /** Source wiring checks; actual sizing/touch behavior is verified on an Android device. */
 public class WeekEventStripFlowTest {
     private String source() throws Exception {
-        Path path = Path.of("src/main/java/com/weekweeks/app/PastelTimetableView.java");
+        Path path = Path.of("src/main/java/com/weekweeks/app/TimetableView.java");
         if (!Files.exists(path)) path = Path.of("app").resolve(path);
         return Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
@@ -17,10 +17,15 @@ public class WeekEventStripFlowTest {
     @Test public void eventStripUsesCourseColumnBoundariesAndExistingDetailAction() throws Exception {
         String source = source();
         String strip = source.substring(source.indexOf("private void buildEventStrip()"), source.indexOf("private void place("));
-        assertTrue(strip.contains("WeekEventLayout.forDay(events, day)"));
+        assertTrue(source.contains("stripDays = WeekEventLayout.byDay(events)"));
+        assertTrue(source.contains("int count = stripDays.get(day).size()"));
+        assertTrue(strip.contains("List<EventEntry> dayEvents = stripDays.get(day)"));
         assertTrue(strip.contains("Math.round(left + day * columnWidth)"));
         assertTrue(strip.contains("Math.round(left + (day + 1) * columnWidth)"));
-        assertTrue(strip.contains("actions.onEvent(event.id)"));
+        assertTrue(strip.contains("bindEventActions(card, event)"));
+        String actions = source.substring(source.indexOf("private void bindEventActions("), source.indexOf("private int rank("));
+        assertTrue(actions.contains("actions.onEvent(event.id)"));
+        assertTrue(actions.contains("actions.onRequestEventDelete(event.id)"));
         assertTrue(strip.contains("event.startMinutes / 60"));
         assertTrue(strip.contains("event.title"));
     }
@@ -38,8 +43,11 @@ public class WeekEventStripFlowTest {
         String source = source();
         assertTrue(source.contains("expandedEvents[selectedDay] = !expandedEvents[selectedDay]"));
         assertTrue(source.contains("WeekEventLayout.hiddenCount(dayEvents.size(), expandedEvents[day])"));
-        assertTrue(source.contains("if (!java.util.Arrays.equals(dayDateMillis, dateMillis)) grid.collapseEvents()"));
+        assertTrue(source.contains("if (dayDateMillis != null && !java.util.Arrays.equals(dayDateMillis, dateMillis)) grid.collapseEvents()"));
+        assertTrue(source.contains("int expandedEventDays()"));
+        assertTrue(source.contains("void restoreExpandedEventDays(int mask)"));
         String binding = source.substring(source.indexOf("public void setEvents("), source.indexOf("/** Opens the"));
+        assertTrue(binding.contains("grid.stripDays = null"));
         assertTrue(binding.contains("refreshContent()"));
         String refresh = source.substring(source.indexOf("private void refreshContent()"), source.indexOf("private void flushContentRefresh()"));
         assertTrue(refresh.contains("grid.rebuild()"));

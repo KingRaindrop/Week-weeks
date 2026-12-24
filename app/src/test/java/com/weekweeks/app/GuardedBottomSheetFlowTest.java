@@ -14,7 +14,7 @@ public class GuardedBottomSheetFlowTest {
     }
 
     @Test public void everyDirtyEditorKeepsGuardThroughCoordinatedSubclass() throws Exception {
-        String sheets = source("PastelCourseSheet.java");
+        String sheets = source("CourseBottomSheet.java");
         assertTrue(sheets.contains("class ManagedSheet extends GuardedBottomSheetDialog"));
         assertEquals(3, sheets.split("new ManagedSheet\\(context\\) \\{", -1).length - 1);
         assertEquals(3, sheets.split("@Override public void cancel\\(\\)", -1).length - 1);

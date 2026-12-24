@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_checks">%1$s · %2$s\nOutside term: %3$d · Unrecognized: %4$d</string>
+    <string name="import_checks_no_calendar">Potential class conflicts: %1$d · Unrecognized: %2$d\n%3$s</string>
+    <string name="import_event_count">Personal event conflicts: %1$d</string>
+    <string name="import_events_unreadable">Could not load personal events to check for conflicts.</string>
+    <string name="import_events_pending_periods">Set period times to check for event conflicts.</string>
+    <string name="import_events_partial">Personal event conflicts: %1$d. Classes awaiting period times: %2$d.</string>
+    <string name="import_events_kept">Importing classes keeps your personal events.</string>
+    <string name="import_event_detail">Personal event conflicts: %1$d. First overlap on %2$s</string>
+</resources>

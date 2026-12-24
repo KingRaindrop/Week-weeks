@@ -69,6 +69,10 @@ final class StoredTimetableSnapshot {
         } catch (Exception failed) {
             return new Courses(new ArrayList<>(), false, encryptedSource, false, 0, "decrypt");
         }
+        return decodeCourses(raw, periodCount, palette, encryptedSource);
+    }
+
+    static Courses decodeCourses(String raw, int periodCount, int[] palette, boolean encryptedSource) {
         List<Course> items = new ArrayList<>();
         int invalidWeeks = 0;
         int[] colors = palette == null || palette.length == 0 ? new int[]{Course.DEFAULT_COLOR} : palette;
@@ -133,7 +137,16 @@ final class StoredTimetableSnapshot {
         try {
             String encrypted = prefs.getString(EVENTS_KEY, null);
             if (encrypted == null) return new Events(items, true);
-            JSONArray array = new JSONArray(STORAGE.decrypt(encrypted));
+            return decodeEvents(STORAGE.decrypt(encrypted));
+        } catch (Exception failed) {
+            return new Events(new ArrayList<>(), false);
+        }
+    }
+
+    static Events decodeEvents(String raw) {
+        List<PersonalEvent> items = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(raw);
             if (array.length() > PersonalEvent.MAX_EVENTS) throw new IllegalArgumentException("Event capacity exceeded");
             Set<Long> ids = new HashSet<>();
             for (int i = 0; i < array.length(); i++) {
@@ -211,20 +224,26 @@ final class StoredTimetableSnapshot {
 
     static List<String> readPeriodTimes(SharedPreferences prefs) {
         try {
-            String encoded = prefs.getString(PERIOD_TIMES_KEY, null);
-            if (encoded != null) {
-                JSONArray array = new JSONArray(encoded);
-                if (array.length() > MAX_PERIODS) throw new IllegalArgumentException("Period capacity exceeded");
-                List<String> periods = new ArrayList<>();
-                for (int i = 0; i < array.length(); i++) {
-                    Object value = array.get(i);
-                    if (!(value instanceof String)) throw new IllegalArgumentException("Invalid period time");
-                    periods.add(((String) value).trim());
-                }
-                if (validatePeriods(periods)) return periods;
-            }
-        } catch (Exception invalid) { /* Use the same defaults as the activity. */ }
-        return new ArrayList<>(Arrays.asList(DEFAULT_PERIOD_TIMES));
+            return readPeriodTimesStrict(prefs);
+        } catch (Exception invalid) {
+            return new ArrayList<>(Arrays.asList(DEFAULT_PERIOD_TIMES));
+        }
+    }
+
+    // No custom periods means defaults. An unreadable custom schedule must not be exported as defaults.
+    static List<String> readPeriodTimesStrict(SharedPreferences prefs) throws Exception {
+        String encoded = prefs.getString(PERIOD_TIMES_KEY, null);
+        if (encoded == null) return new ArrayList<>(Arrays.asList(DEFAULT_PERIOD_TIMES));
+        JSONArray array = new JSONArray(encoded);
+        if (array.length() > MAX_PERIODS) throw new IllegalArgumentException("Period capacity exceeded");
+        List<String> periods = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            Object value = array.get(i);
+            if (!(value instanceof String)) throw new IllegalArgumentException("Invalid period time");
+            periods.add(((String) value).trim());
+        }
+        if (!validatePeriods(periods)) throw new IllegalArgumentException("Invalid period times");
+        return periods;
     }
 
     static boolean validatePeriods(List<String> periods) {

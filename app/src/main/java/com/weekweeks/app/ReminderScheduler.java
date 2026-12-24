@@ -171,7 +171,7 @@ final class ReminderScheduler {
                     keep = old;
                 } else if (old.samePendingOccurrence(candidate, now) && hasPendingAlarm(context, old)) {
                     // The queued broadcast belongs to the same occurrence. Keep its identity and
-                    // watermark, but continue from the newly edited exclusions after delivery.
+                    // watermark, but use the edited course dates or event exclusions after delivery.
                     keep = candidate.withStateOf(old);
                 }
             }
@@ -629,7 +629,7 @@ final class ReminderScheduler {
         final String sourceKey; // null for plans written before source identities were stored
         final long generation; // an unchanged entry can outlive multiple plan revisions
         final long lastDeliveredAt; // only occurrences after this instant may deliver again
-        // A repeat rule alone cannot identify a delayed occurrence. Zero means unknown (legacy)
+        // A course date list or repeat rule cannot identify a delayed occurrence. Zero means unknown (legacy)
         // or consumed; only a successful AlarmManager submission supplies a new trigger.
         private long pendingTriggerAt;
         private boolean triggerChanged;
@@ -678,8 +678,12 @@ final class ReminderScheduler {
             return new Entry(requestCode, name, time, room, leadMinutes, triggerTimes, kind, repeatAlarm, sourceKey, generation, at);
         }
 
+        private boolean tracksPendingTrigger() {
+            return KIND_COURSE.equals(kind) || repeatAlarm != null;
+        }
+
         void submitted(long at) {
-            if (repeatAlarm != null && at != pendingTriggerAt) {
+            if (tracksPendingTrigger() && at != pendingTriggerAt) {
                 pendingTriggerAt = at;
                 triggerChanged = true;
             }
@@ -706,8 +710,10 @@ final class ReminderScheduler {
         }
 
         boolean samePendingOccurrence(Entry other, long now) {
-            if (repeatAlarm == null || !KIND_EVENT.equals(kind) || pendingTriggerAt <= lastDeliveredAt
-                    || !samePayloadAndBaseRule(other) || !Arrays.equals(triggerTimes, other.triggerTimes)) return false;
+            if (pendingTriggerAt <= lastDeliveredAt || !samePayloadAndBaseRule(other)) return false;
+            // Course exceptions change the date array itself. For events only the exclusions of
+            // a repeating rule may differ. Never infer a legacy alarm from the nearest date.
+            if (KIND_EVENT.equals(kind) && (repeatAlarm == null || !Arrays.equals(triggerTimes, other.triggerTimes))) return false;
             // Match the actual trigger (which may be on a different day from the event), not
             // today's date. Restoring an earlier future occurrence must preempt a later alarm.
             return nextAfter(pendingTriggerAt - 1L) == pendingTriggerAt
@@ -785,7 +791,7 @@ final class ReminderScheduler {
                     object.optString("sourceKey", null), object.optLong("generation", planGeneration),
                     object.optLong("lastDeliveredAt", 0L)
             );
-            if (entry.repeatAlarm != null) entry.pendingTriggerAt = object.optLong("pendingTriggerAt", 0L);
+            if (entry.tracksPendingTrigger()) entry.pendingTriggerAt = object.optLong("pendingTriggerAt", 0L);
             return entry;
         }
 

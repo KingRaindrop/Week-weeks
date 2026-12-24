@@ -46,10 +46,10 @@ final class ModalDeviceChecks {
         }
         return null;
     }
-    private static BottomSheetDialog dialog(PastelCourseSheet sheet) throws Exception {
+    private static BottomSheetDialog dialog(CourseBottomSheet sheet) throws Exception {
         return (BottomSheetDialog)field(sheet, "mainDialog");
     }
-    private static CountDownLatch observeDismiss(PastelCourseSheet sheet) {
+    private static CountDownLatch observeDismiss(CourseBottomSheet sheet) {
         CountDownLatch latch = new CountDownLatch(1);
         Runnable previous = sheet.onDismissed;
         sheet.onDismissed = () -> { if (previous != null) previous.run(); latch.countDown(); };
@@ -87,7 +87,7 @@ final class ModalDeviceChecks {
                 ((List<PersonalEvent>)field(activity, "personalEvents")).add(event);
                 // Long-press edit followed immediately by tap, another long press and bottom add.
                 call(activity, "showPastelCourseEditor", new Class<?>[]{courseType,int.class,int.class}, course, 0, 1);
-                PastelCourseSheet editor = (PastelCourseSheet)field(activity, "activeCourseEditor");
+                CourseBottomSheet editor = (CourseBottomSheet)field(activity, "activeCourseEditor");
                 check(editor != null && editor.isShowing(), "Course editor missing");
                 call(activity, "showPastelCourseDetail", new Class<?>[]{courseType}, course);
                 call(activity, "showPastelCourseEditor", new Class<?>[]{courseType,int.class,int.class}, course, 0, 1);
@@ -106,12 +106,12 @@ final class ModalDeviceChecks {
                 check(field(editor, "confirmation") == confirmation, "Duplicate discard confirmation");
                 confirmation.dismiss();
             });
-            closeAndReject(i, activity, (PastelCourseSheet)field(activity, "activeCourseEditor"), event);
+            closeAndReject(i, activity, (CourseBottomSheet)field(activity, "activeCourseEditor"), event);
             // Detail -> edit must be sequenced by actual dismissal, not by elapsed time.
-            PastelCourseSheet[] detail = {null}; CountDownLatch[] transition = {null};
+            CourseBottomSheet[] detail = {null}; CountDownLatch[] transition = {null};
             ui(i, () -> {
                 call(activity, "showPastelCourseDetail", new Class<?>[]{courseType}, course);
-                detail[0] = (PastelCourseSheet)field(activity, "activeCourseDetail");
+                detail[0] = (CourseBottomSheet)field(activity, "activeCourseDetail");
                 transition[0] = observeDismiss(detail[0]);
                 dialog(detail[0]).setDismissWithAnimation(true);
                 TextView edit = button(dialog(detail[0]).getWindow().getDecorView(), activity.getString(R.string.sheet_edit_course));
@@ -121,12 +121,12 @@ final class ModalDeviceChecks {
             });
             await(i, transition[0]);
             ui(i, () -> check(field(activity, "activeCourseEditor") != null, "Course detail did not switch to edit"));
-            closeAndReject(i, activity, (PastelCourseSheet)field(activity, "activeCourseEditor"), event);
+            closeAndReject(i, activity, (CourseBottomSheet)field(activity, "activeCourseEditor"), event);
             ui(i, () -> {
                 set(activity, "eventFromMine", true);
                 call(activity, "showMineSheet", new Class<?>[0]);
                 call(activity, "showPersonalEventDetail", new Class<?>[]{PersonalEvent.class}, event);
-                detail[0] = (PastelCourseSheet)field(activity, "activeEventDetail");
+                detail[0] = (CourseBottomSheet)field(activity, "activeEventDetail");
                 transition[0] = observeDismiss(detail[0]);
                 dialog(detail[0]).setDismissWithAnimation(true);
                 TextView edit = button(dialog(detail[0]).getWindow().getDecorView(), activity.getString(R.string.sheet_edit_event));
@@ -137,7 +137,7 @@ final class ModalDeviceChecks {
             });
             await(i, transition[0]);
             ui(i, () -> {
-                PastelCourseSheet editor = (PastelCourseSheet)field(activity, "activeEventEditor");
+                CourseBottomSheet editor = (CourseBottomSheet)field(activity, "activeEventEditor");
                 check(editor != null && editor.isShowing(), "Event detail did not switch to editor");
                 call(activity, "showPersonalEventEditor", new Class<?>[]{PersonalEvent.class}, event);
                 call(activity, "showPersonalEventEditor", new Class<?>[]{PersonalEvent.class}, (Object)null);
@@ -148,8 +148,8 @@ final class ModalDeviceChecks {
                 check(editor.isShowing(), "Dirty event disappeared");
                 check(field(editor, "confirmation") != null, "Event discard guard lost");
             });
-            closeAndReject(i, activity, (PastelCourseSheet)field(activity, "activeEventEditor"), event);
-            ui(i, () -> check(((PastelTimetableView)field(activity, "pastelTimetable")).isMine(), "Mine tab lost after editor close"));
+            closeAndReject(i, activity, (CourseBottomSheet)field(activity, "activeEventEditor"), event);
+            ui(i, () -> check(((TimetableView)field(activity, "pastelTimetable")).isMine(), "Mine tab lost after editor close"));
         } finally { i.runOnMainSync(activity::finish); i.waitForIdleSync(); }
         verifyRestore(i, true, courseType);
         verifyRestore(i, false, courseType);
@@ -171,7 +171,7 @@ final class ModalDeviceChecks {
                     call(activity, "showMineSheet", new Class<?>[0]);
                     call(activity, "showPersonalEventEditor", new Class<?>[]{PersonalEvent.class}, (Object)null);
                 }
-                PastelCourseSheet sheet = (PastelCourseSheet)field(activity, course ? "activeCourseEditor" : "activeEventEditor");
+                CourseBottomSheet sheet = (CourseBottomSheet)field(activity, course ? "activeCourseEditor" : "activeEventEditor");
                 EditText[] inputs = (EditText[])field(sheet, course ? "activeCourseInputs" : "activeEventInputs");
                 inputs[0].setText("draft survives modal recreation");
                 activity.recreate();
@@ -180,7 +180,7 @@ final class ModalDeviceChecks {
             check(restored[0] != null && restored[0] != activity, "Editor Activity did not recreate");
             i.waitForIdleSync();
             ui(i, () -> {
-                PastelCourseSheet sheet = (PastelCourseSheet)field(restored[0], course ? "activeCourseEditor" : "activeEventEditor");
+                CourseBottomSheet sheet = (CourseBottomSheet)field(restored[0], course ? "activeCourseEditor" : "activeEventEditor");
                 check(sheet != null && sheet.isShowing(), "Editor was not restored");
                 EditText[] inputs = (EditText[])field(sheet, course ? "activeCourseInputs" : "activeEventInputs");
                 check("draft survives modal recreation".contentEquals(inputs[0].getText()), "Draft was lost on recreation");
@@ -188,7 +188,7 @@ final class ModalDeviceChecks {
                 check(!coordinator.canOpen(), "Restored editor has no ownership");
                 dialog(sheet).cancel();
                 check(sheet.isShowing() && field(sheet, "confirmation") != null, "Restored dirty draft lost discard guard");
-                if (!course) check(((PastelTimetableView)field(restored[0], "pastelTimetable")).isMine(), "Mine tab lost on recreation");
+                if (!course) check(((TimetableView)field(restored[0], "pastelTimetable")).isMine(), "Mine tab lost on recreation");
             });
         } finally {
             i.removeMonitor(monitor);
@@ -197,7 +197,7 @@ final class ModalDeviceChecks {
         }
     }
 
-    private static void closeAndReject(Instrumentation i, Activity activity, PastelCourseSheet owner, PersonalEvent event) throws Throwable {
+    private static void closeAndReject(Instrumentation i, Activity activity, CourseBottomSheet owner, PersonalEvent event) throws Throwable {
         CountDownLatch latch = observeDismiss(owner);
         ui(i, () -> {
             BottomSheetDialog d = dialog(owner); d.setDismissWithAnimation(true); d.dismiss();

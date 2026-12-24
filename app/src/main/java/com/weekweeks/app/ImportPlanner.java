@@ -246,9 +246,9 @@ final class ImportPlanner {
         return trimmed.length() <= maxFieldLength ? trimmed : trimmed.substring(0, maxFieldLength);
     }
 
-    static int requiredPeriods(List<PdfCourseParser.ParsedCourse> items) {
+    static int requiredPeriods(List<ParsedCourse> items) {
         int required = 0;
-        for (PdfCourseParser.ParsedCourse item : items) required = Math.max(required, item.endPeriod);
+        for (ParsedCourse item : items) required = Math.max(required, item.endPeriod);
         return required;
     }
 }

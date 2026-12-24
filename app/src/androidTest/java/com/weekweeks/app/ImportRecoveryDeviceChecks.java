@@ -64,20 +64,20 @@ final class ImportRecoveryDeviceChecks {
         try {
             i.waitForIdleSync();
             ui(i, () -> {
-                PdfCourseParser.ParsedCourse c = new PdfCourseParser.ParsedCourse();
+                ParsedCourse c = new ParsedCourse();
                 c.day = 0; c.period = 1; c.endPeriod = 1; c.name = "Recovery audit"; c.weeks = "1-16";
                 c.room = "Q101"; c.teacher = "Teacher QA";
-                PdfCourseParser.ParsedCourse changed = new PdfCourseParser.ParsedCourse();
+                ParsedCourse changed = new ParsedCourse();
                 changed.day = c.day; changed.period = c.period; changed.endPeriod = c.endPeriod;
                 changed.name = c.name; changed.weeks = c.weeks; changed.room = "Q202"; changed.teacher = "";
-                List<PdfCourseParser.ParsedCourse> rows = Arrays.asList(c, changed, changed);
+                List<ParsedCourse> rows = Arrays.asList(c, changed, changed);
                 ImportFlowState flow = new ImportFlowState(rows, "Text", null);
                 ImportFlowState copy = ImportFlowStateCodec.restore(ImportFlowStateCodec.save(flow));
                 check(copy != null && copy.canSubmit() && copy.items().size() == 3, "Text payload Bundle roundtrip failed");
                 copy.committed(new ImportPlanner.Result(1, 1, new ArrayList<>()));
                 copy = ImportFlowStateCodec.restore(ImportFlowStateCodec.save(copy));
                 check(copy != null && !copy.canSubmit() && copy.items().isEmpty(), "Committed result can replay after roundtrip");
-                call(a, "showSettingsDialogV2", new Class<?>[0]);
+                call(a, "showSettingsDialog", new Class<?>[0]);
                 call(a, "parsedAndShowCourses", new Class<?>[]{List.class, String.class, android.net.Uri.class}, rows, "Text", null);
                 check(dialogs(a).isEmpty(), "First result covered settings overlay");
                 call(a, "dismissSettingsOverlay", new Class<?>[0]);
@@ -186,7 +186,10 @@ final class ImportRecoveryDeviceChecks {
                 Activity r = restored[0];
                 AlertDialog review = (AlertDialog) dialogs(r).get(0);
                 String text = previewText(preview(review));
-                check(text.contains("Revised QA") && text.contains("1-4周/9-12周")
+                String reviewedWeeks = ((ImportFlowState) field(r, "importFlow")).items().get(1).weeks;
+                check(TimetableRules.sameWeekExpression("1-4,9-12", reviewedWeeks),
+                        "Editing the import changed the selected weeks: " + reviewedWeeks);
+                check(text.contains("Revised QA") && text.contains(TimetableRules.displayWeeks(reviewedWeeks))
                                 && text.contains(r.getString(R.string.import_review_omitted, 1))
                                 && text.contains(r.getString(R.string.import_preview_totals, 2, 0, 0)),
                         "Review did not replan the edited selection");

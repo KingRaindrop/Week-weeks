@@ -9,8 +9,8 @@ import static org.junit.Assert.*;
 
 /** Behavioral lifecycle tests, independent of Android dialogs or source-string assertions. */
 public class ImportFlowStateTest {
-    private PdfCourseParser.ParsedCourse course() {
-        PdfCourseParser.ParsedCourse c = new PdfCourseParser.ParsedCourse();
+    private ParsedCourse course() {
+        ParsedCourse c = new ParsedCourse();
         c.day = 1; c.period = 2; c.endPeriod = 3;
         c.name = "Math"; c.weeks = "1-16"; c.room = "A101";
         return c;
@@ -19,12 +19,12 @@ public class ImportFlowStateTest {
         return new ImportPlanner.Result(imported, updated, new ArrayList<>());
     }
     @Test public void acceptedPayloadIsDetachedFromParserAndCallers() {
-        PdfCourseParser.ParsedCourse parsed = course();
-        List<PdfCourseParser.ParsedCourse> input = new ArrayList<>(Arrays.asList(parsed));
+        ParsedCourse parsed = course();
+        List<ParsedCourse> input = new ArrayList<>(Arrays.asList(parsed));
         ImportFlowState flow = new ImportFlowState(input, "Text", null);
         parsed.name = "mutated"; input.clear();
         assertEquals("Math", flow.items().get(0).name);
-        List<PdfCourseParser.ParsedCourse> snapshot = flow.items();
+        List<ParsedCourse> snapshot = flow.items();
         snapshot.get(0).room = "other"; snapshot.clear();
         assertEquals("A101", flow.items().get(0).room);
         assertTrue(flow.canSubmit());

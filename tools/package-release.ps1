@@ -85,6 +85,8 @@ $files = @(
     "tools\package-release.ps1",
     "tools\create-import-samples.py",
     "tools\course-audit.init.gradle",
+    "tools\data-audit.init.gradle",
+    "tools\data-audit\AndroidManifest.xml",
     "tools\agenda-timeline-audit.init.gradle",
     "tools\display-mode-audit.init.gradle",
     "tools\interaction-audit.init.gradle",

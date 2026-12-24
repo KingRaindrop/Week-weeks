@@ -19,24 +19,39 @@ public class WeekEventLayoutTest {
     @Test public void groupsByWeekdayWithoutShiftingToDateDisplayOrder() {
         Event monday = new Event(1, 0, 720), sunday = new Event(2, 6, 480);
         List<Event> input = Arrays.asList(sunday, monday);
-        assertEquals(Collections.singletonList(monday), WeekEventLayout.forDay(input, 0));
-        assertEquals(Collections.singletonList(sunday), WeekEventLayout.forDay(input, 6));
-        assertTrue(WeekEventLayout.forDay(input, 3).isEmpty());
+        List<List<Event>> days = WeekEventLayout.byDay(input);
+        assertEquals(Collections.singletonList(monday), days.get(0));
+        assertEquals(Collections.singletonList(sunday), days.get(6));
+        assertTrue(days.get(3).isEmpty());
     }
 
     @Test public void sortsTimeThenStableIdWithoutMutatingInput() {
         Event later = new Event(3, 2, 900), earlySecond = new Event(2, 2, 480), earlyFirst = new Event(1, 2, 480);
         List<Event> input = Arrays.asList(later, earlySecond, earlyFirst);
-        assertEquals(Arrays.asList(earlyFirst, earlySecond, later), WeekEventLayout.forDay(input, 2));
+        assertEquals(Arrays.asList(earlyFirst, earlySecond, later), WeekEventLayout.byDay(input).get(2));
         assertEquals(later, input.get(0));
     }
 
     @Test public void invalidAndEmptyDaysRemainEmpty() {
-        assertTrue(WeekEventLayout.forDay(null, 0).isEmpty());
+        assertEquals(7, WeekEventLayout.byDay(null).size());
         List<Event> input = Arrays.asList(null, new Event(1, -1, 0), new Event(2, 7, 0));
-        assertTrue(WeekEventLayout.forDay(input, 0).isEmpty());
-        assertTrue(WeekEventLayout.forDay(input, -1).isEmpty());
-        assertTrue(WeekEventLayout.forDay(input, 7).isEmpty());
+        for (List<Event> day : WeekEventLayout.byDay(input)) assertTrue(day.isEmpty());
+    }
+
+    @Test public void classifiesEachOccurrenceOnceAndPreservesTies() {
+        int[] reads = {0};
+        WeekEventLayout.Item repeated = new WeekEventLayout.Item() {
+            public int eventDay() { reads[0]++; return 4; }
+            public int eventStartMinutes() { return 600; }
+            public long eventId() { return 5L; }
+        };
+        Event sameKey = new Event(5L, 4, 600);
+        List<WeekEventLayout.Item> input = new java.util.ArrayList<>(Collections.nCopies(2100, repeated));
+        input.add(42, sameKey);
+        List<List<WeekEventLayout.Item>> days = WeekEventLayout.byDay(input);
+        assertEquals(input, days.get(4));
+        assertNotSame(input, days.get(4));
+        assertEquals(2100, reads[0]);
     }
 
     @Test public void previewsTwoAndReportsExactOverflow() {

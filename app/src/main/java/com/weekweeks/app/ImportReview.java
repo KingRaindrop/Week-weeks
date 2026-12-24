@@ -11,20 +11,24 @@ import java.util.Map;
 final class ImportReview {
     static final class Row {
         final int index;
-        final PdfCourseParser.ParsedCourse source;
+        final ParsedCourse source;
         final boolean missingWeeks;
         ImportPlanner.Decision decision;
         int conflicts;
         Course firstOverlap;
-        boolean needsPeriods, outsideTerm;
+        ImportEventConflicts.Summary eventOverlaps;
+        boolean needsPeriods, outsideTerm, missingEventTimes;
 
-        Row(int index, PdfCourseParser.ParsedCourse source) {
+        Row(int index, ParsedCourse source) {
             this.index = index;
             this.source = source;
             missingWeeks = source.weeks == null || source.weeks.trim().isEmpty();
         }
         boolean limited() { return decision != null && decision.skipReason == ImportPlanner.SkipReason.LIMIT; }
-        boolean attention() { return needsPeriods || limited() || conflicts > 0 || outsideTerm || (decision != null && missingWeeks); }
+        boolean attention() {
+            return needsPeriods || limited() || conflicts > 0 || outsideTerm || missingEventTimes
+                    || (eventOverlaps != null && eventOverlaps.count > 0) || (decision != null && missingWeeks);
+        }
         void clash(Course other) {
             if (conflicts++ == 0) firstOverlap = other;
         }
@@ -33,6 +37,7 @@ final class ImportReview {
     private final List<Course> existing;
     private final ImportFlowState flow;
     private final LessonSchedule term;
+    private final ImportEventConflicts eventIndex;
     private final int maxCourses, maxLength, periods;
     /** A selection change must not inherit colors or allocated ids from an earlier selection. */
     interface Defaults { ImportPlanner.Preparer<Course> newBatch(List<Course> staged); }
@@ -43,17 +48,31 @@ final class ImportReview {
     final List<Row> displayRows;
     ImportPlanner.Plan<Course> plan;
     int requiredPeriods, conflicts, duplicates, limited;
+    int outsideTerm, eventConflicts, pendingEventChecks, checkedEventCourses;
 
     ImportReview(ImportFlowState flow, List<Course> existing, LessonSchedule term, int periods,
                  int maxCourses, int maxLength, Defaults defaults) {
+        this(flow, existing, term, periods, null, maxCourses, maxLength, defaults);
+    }
+
+    /** A null event list means the data could not be read. An empty list is a successful check. */
+    ImportReview(ImportFlowState flow, List<Course> existing, LessonSchedule term, List<String> periods,
+                 List<PersonalEvent> events, int maxCourses, int maxLength, Defaults defaults) {
+        this(flow, existing, term, periods.size(), term == null || events == null ? null
+                : new ImportEventConflicts(term, events, periods), maxCourses, maxLength, defaults);
+    }
+
+    private ImportReview(ImportFlowState flow, List<Course> existing, LessonSchedule term, int periods,
+                         ImportEventConflicts eventIndex, int maxCourses, int maxLength, Defaults defaults) {
         this.flow = flow;
         this.existing = existing;
         this.term = term;
+        this.eventIndex = eventIndex;
         this.periods = periods;
         this.maxCourses = maxCourses;
         this.maxLength = maxLength;
         this.defaults = defaults;
-        for (PdfCourseParser.ParsedCourse c : flow.items()) sourceRows.add(new Row(sourceRows.size(), c));
+        for (ParsedCourse c : flow.items()) sourceRows.add(new Row(sourceRows.size(), c));
         refresh();
         // Group warnings once per flow. Re-sorting on return from the editor can move the edited
         // row off screen even if its neighbor (the saved first visible row) was restored correctly.
@@ -73,6 +92,7 @@ final class ImportReview {
 
     boolean needsPeriods() { return requiredPeriods > periods; }
     boolean hasCalendar() { return term != null; }
+    boolean canCheckEvents() { return eventIndex != null; }
     boolean allDuplicates() { return duplicates > 0 && duplicates == sourceRows.size() && flow.rejected() == 0; }
 
     private void refresh() {
@@ -89,9 +109,10 @@ final class ImportReview {
             row.decision = null;
             row.conflicts = 0;
             row.firstOverlap = null;
-            row.needsPeriods = row.outsideTerm = false;
+            row.eventOverlaps = null;
+            row.needsPeriods = row.outsideTerm = row.missingEventTimes = false;
             if (!flow.selected(row.index)) continue;
-            PdfCourseParser.ParsedCourse item = row.source;
+            ParsedCourse item = row.source;
             Course course = new Course();
             course.day = item.day; course.period = item.period; course.endPeriod = item.endPeriod;
             course.name = item.name; course.weeks = item.weeks; course.room = item.room; course.teacher = item.teacher;
@@ -102,6 +123,7 @@ final class ImportReview {
         plan = ImportPlanner.plan(staged, incoming, maxCourses, maxLength,
                 defaults == null ? null : defaults.newBatch(staged));
         requiredPeriods = conflicts = duplicates = limited = 0;
+        outsideTerm = eventConflicts = pendingEventChecks = checkedEventCourses = 0;
         for (int i = 0; i < incoming.size(); i++) {
             Row row = rows.get(incoming.get(i));
             row.decision = plan.decisions.get(i);
@@ -110,8 +132,10 @@ final class ImportReview {
             else {
                 requiredPeriods = Math.max(requiredPeriods, row.decision.end);
                 row.needsPeriods = row.decision.end > periods;
-                row.outsideTerm = term != null && row.decision.action == ImportPlanner.Action.ADD
-                        && occurrences(row, incoming.get(i)).isEmpty();
+                // Updates change only room/teacher. Count each new timetable entry once, even
+                // if a later row updates it or duplicates it within the same import.
+                if (term != null && row.decision.action == ImportPlanner.Action.ADD)
+                    checkDates(row, incoming.get(i));
             }
         }
         ImportPlanner.visitConflicts(plan, (a, b) -> {
@@ -131,6 +155,23 @@ final class ImportReview {
                 else other.clash(a);
             }
         });
+    }
+
+    private void checkDates(Row row, Course course) {
+        List<Course> dates = occurrences(row, course);
+        if (dates.isEmpty()) {
+            row.outsideTerm = true;
+            outsideTerm++;
+        } else if (eventIndex != null) {
+            if (!eventIndex.hasTimes(course.period, course.endPeriod)) {
+                row.missingEventTimes = true;
+                pendingEventChecks++;
+                return;
+            }
+            checkedEventCourses++;
+            row.eventOverlaps = eventIndex.check(dates);
+            eventConflicts += row.eventOverlaps.count;
+        }
     }
 
     private TimetableRules.WeekParseResult weeks(String expression) {

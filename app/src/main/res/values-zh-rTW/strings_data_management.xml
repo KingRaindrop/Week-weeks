@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="data_title">資料管理</string>
+    <string name="data_subtitle">備份、還原與匯出</string>
+    <string name="data_backup_group">完整備份</string>
+    <string name="data_backup_info">包含課程、調停課、行程、提醒偏好、節次、學期及外觀和語言設定。請將備份儲存在應用程式外。</string>
+    <string name="data_backup">匯出完整備份</string>
+    <string name="data_import">從備份還原</string>
+    <string name="data_export_group">匯出課表</string>
+    <string name="data_export_info">僅匯出課程，不含個人行程。CSV 保留一般課表，圖片和行事曆包含調停課。圖片從 %1$s 開始。</string>
+    <string name="data_csv">課程列表 · CSV</string>
+    <string name="data_png">所選週課表 · PNG</string>
+    <string name="data_ics">學期行事曆 · ICS</string>
+    <string name="data_empty">沒有可匯出的課程，請檢查學期和上課週。</string>
+    <string name="data_protection">可用密碼保護備份，在其他裝置上用相同密碼還原。密碼遺失後無法找回。</string>
+    <string name="data_password">備份密碼</string>
+    <string name="data_repeat">再次輸入密碼</string>
+    <string name="data_short">請至少輸入 8 個字元</string>
+    <string name="data_mismatch">兩次輸入的密碼不一致</string>
+    <string name="data_protect">加密並儲存</string>
+    <string name="data_plain_warning">不加密時，取得檔案的人可以讀取全部內容。</string>
+    <string name="data_plain">不加密，直接儲存</string>
+    <string name="data_clear_password">若要儲存未加密備份，請先清空兩個密碼欄。</string>
+    <string name="data_unlock_info">這是加密備份，請輸入匯出時設定的密碼。</string>
+    <string name="data_preview">還原預覽</string>
+    <string name="data_summary">課程 %1$d 門 · 個人行程 %2$d 筆\n調課、停課及行程變更 %3$d 次\n每天 %4$d 節\n學期 %5$s</string>
+    <string name="data_no_term">未設定</string>
+    <string name="data_overwrite">還原會取代本機課程、行程和設定，並重建提醒。建議先備份現有資料。</string>
+    <string name="data_confirm">確認取代並還原</string>
+    <string name="data_wait">正在處理檔案，請稍候…</string>
+    <string name="data_saved">檔案已儲存</string>
+    <string name="data_restored">資料已還原，請在設定中檢查提醒權限。</string>
+    <string name="data_invalid">無法讀取備份，請檢查檔案是否完整、版本是否受支援。原有資料未變更。</string>
+    <string name="data_password_wrong">密碼不正確或檔案已損壞，請重新輸入或取消。</string>
+    <string name="data_restore_failed">還原失敗，已保留原有資料。請檢查可用空間。</string>
+    <string name="data_export_failed">匯出失敗，請檢查資料及儲存位置。</string>
+    <string name="data_picker_error">無法開啟檔案選擇器或存取檔案。</string>
+    <string name="data_import_busy">課表匯入尚未完成，請稍後再試。</string>
+    <string name="data_set_term">請先在設定中確認學期日期，再匯出圖片或行事曆。</string>
+    <string name="data_bad_weeks">有課程的上課週格式無效，請修正後再匯出。</string>
+    <string name="data_interrupted">檔案操作已中斷，請重新選取檔案或重新匯出。</string>
+    <string name="data_bad_schedule">學期或節次資料不完整，已停止匯出。請在設定中檢查並重新儲存。</string>
+    <string name="data_bad_lesson_time">%1$s 有課程時間在目前時區無效，已停止匯出。請檢查當天的節次或調課時間。</string>
+    <string name="data_prepare_failed">無法在本機準備還原資料。請檢查裝置儲存空間和解鎖狀態，原有資料未變更。</string>
+</resources>

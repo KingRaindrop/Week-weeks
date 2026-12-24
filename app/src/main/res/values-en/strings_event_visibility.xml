@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="event_show_in_timetable">Show in schedule</string>
-    <string name="event_show_in_timetable_hint">When off, you can still view and edit this event in Me. Reminders are unaffected.</string>
+    <string name="event_show_in_timetable_hint">You can still view and edit this event in My events. Reminders stay on the same schedule.</string>
 </resources>

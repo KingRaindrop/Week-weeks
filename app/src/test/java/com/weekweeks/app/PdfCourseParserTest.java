@@ -68,7 +68,7 @@ public class PdfCourseParserTest {
         PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
                 pdfWithStreams(stream(content)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
         check(result.courses.size() == 1, "single course expected, got " + result.courses.size());
-        PdfCourseParser.ParsedCourse c = result.courses.get(0);
+        ParsedCourse c = result.courses.get(0);
         check(c.day == 0, "course should map to Monday, got " + c.day);
         check(c.period == 1 && c.endPeriod == 1, "period 1-1 expected, got " + c.period + "-" + c.endPeriod);
         check(c.name.equals("Data Structures"), "name mismatch: " + c.name);
@@ -84,7 +84,7 @@ public class PdfCourseParserTest {
         PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
                 pdfWithStreams(stream(content)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
         check(result.courses.size() == 1, "row-axis course expected, got " + result.courses.size());
-        PdfCourseParser.ParsedCourse c = result.courses.get(0);
+        ParsedCourse c = result.courses.get(0);
         check(c.day == 0, "row-axis day mismatch: " + c.day);
         check(c.period == 5 && c.endPeriod == 5, "row-axis period mismatch: " + c.period + "-" + c.endPeriod);
         check(c.name.equals("History"), "row-axis name mismatch: " + c.name);
@@ -144,7 +144,7 @@ public class PdfCourseParserTest {
                 pdfWithStreams(stream(page1Tail), stream(page2Head)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
         check(result.courses.size() == 1,
                 "cross-page course should be parsed, got " + result.courses.size());
-        PdfCourseParser.ParsedCourse c = result.courses.get(0);
+        ParsedCourse c = result.courses.get(0);
         check(c.name.equals("Comp Organization"), "name mismatch: " + c.name);
         check(c.day == 3, "course should map to Thursday, got " + c.day);
         check(c.room.equals("A101"), "room mismatch: " + c.room);
@@ -247,11 +247,11 @@ public class PdfCourseParserTest {
                 PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(realPdf(objectsWithContent(
                         content + "ET", null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
                 check(result.courses.size() == 2 && result.issues.isEmpty(), "lost an adjacent course");
-                PdfCourseParser.ParsedCourse first = result.courses.get(0), second = result.courses.get(1);
+                ParsedCourse first = result.courses.get(0), second = result.courses.get(1);
                 check(first.room.equals("A/101") && first.teacher.equals("甲"), "adjacent title leaked into fields");
                 check(second.name.equals("C/C++程序设计") && second.room.equals("B／102") && second.teacher.equals("乙"),
                         "literal slash or standalone marker corrupted the title/room");
-                for (PdfCourseParser.ParsedCourse course : result.courses)
+                for (ParsedCourse course : result.courses)
                     check(TimetableRules.sameWeekExpression(course.weeks, "1-4周,9-12周"), "lost a week range");
             }
         }
@@ -282,7 +282,7 @@ public class PdfCourseParserTest {
             PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
                     realPdf(objectsWithContent(content, null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
             check(result.courses.size() == 1, "decorated course is missing");
-            PdfCourseParser.ParsedCourse course = result.courses.get(0);
+            ParsedCourse course = result.courses.get(0);
             check(course.name.equals(title), "decoration leaked into title: " + course.name);
             check(course.day == 1 && course.period == 9 && course.endPeriod == 10,
                     "decoration affected weekday or lessons");
@@ -322,7 +322,7 @@ public class PdfCourseParserTest {
                 + encodedText("/场地:A101/教师:张三", metadataCharset, bom, hex) + " ET";
         PdfCourseParser.ParseResult result = parseContent(content);
         check(result.courses.size() == 1, "encoded course missing: " + charset + " / " + name);
-        PdfCourseParser.ParsedCourse course = result.courses.get(0);
+        ParsedCourse course = result.courses.get(0);
         check(course.name.equals(name), "encoding " + charset + " changed " + name + " to " + course.name);
         check(course.day == 0 && course.period == 1 && course.weeks.equals("1-16周"),
                 "encoded metadata mismatch: " + charset);
@@ -412,7 +412,7 @@ public class PdfCourseParserTest {
                     + encodedText("),18周/场地:Lab/教师:Tutor", StandardCharsets.UTF_8, false, false) + " ET";
             PdfCourseParser.ParseResult result = parseContent(content);
             check(result.courses.size() == 1, "wrapped weeks course missing");
-            PdfCourseParser.ParsedCourse course = result.courses.get(0);
+            ParsedCourse course = result.courses.get(0);
             check(course.weeks.equals("2-3周,6-14周(双),18周"),
                     "wrapped weeks truncated: " + course.weeks);
             TimetableRules.WeekParseResult weeks = TimetableRules.parseWeeks(course.weeks);
@@ -423,6 +423,44 @@ public class PdfCourseParserTest {
             check(course.room.equals("Lab") && course.teacher.equals("Tutor"),
                     "wrapped fields changed");
         }
+    }
+
+    @Test
+    public void repeatedPeriodOrdinalsPreserveBothEndpointsAndRejectInvalidRanges() throws Exception {
+        for (String span : new String[]{"第1至第3节", "第1-第3节", "第１節 到 第３節"}) {
+            PdfCourseParser.ParseResult result = parseContent("BT 1 0 0 1 99.08 500 Tm (Math) Tj "
+                    + "0 -12 Td (" + span + " 1-8周/教室:A101) Tj ET");
+            check(result.issues.isEmpty() && result.courses.size() == 1, "missing range: " + span);
+            ParsedCourse course = result.courses.get(0);
+            check(course.period == 1 && course.endPeriod == 3 && course.weeks.equals("1-8周")
+                    && course.room.equals("A101"), "wrong period span or suffix: " + span);
+        }
+        for (String span : new String[]{"第4至第3节", "第101-第3节", "第1到第12节"}) {
+            PdfCourseParser.ParseResult result = parseContent("BT 1 0 0 1 99.08 500 Tm (Math) Tj "
+                    + "0 -12 Td (" + span + " 1-8周) Tj ET");
+            check(result.courses.isEmpty() && Integer.valueOf(1).equals(result.issues.get(PdfCourseParser.Issue.PERIOD)),
+                    "invalid period span must not import its tail: " + span);
+        }
+    }
+
+    @Test
+    public void ordinalWeekContinuationsKeepLaterFieldsButStopBeforeTheNextTitle() throws Exception {
+        for (String head : new String[]{"第1-3节1-4周、", "第1-3节"}) {
+            String content = "BT 1 0 0 1 99.08 500 Tm (Math) Tj 0 -12 Td (" + head + ") Tj "
+                    + "0 -12 Td (第6-8周) Tj 0 -12 Td (/教室:A101/教师:Tutor) Tj "
+                    + "0 -36 Td (第二外语) Tj 0 -12 Td (第4节 9周/教室:B202) Tj ET";
+            PdfCourseParser.ParseResult result = parseContent(content);
+            check(result.issues.isEmpty() && result.courses.size() == 2, "missing adjacent course");
+            ParsedCourse math = result.courses.get(0);
+            check(TimetableRules.sameWeekExpression(math.weeks, head.endsWith("、") ? "1-4,6-8" : "6-8"),
+                    "lost wrapped ordinal: " + math.weeks);
+            check(math.room.equals("A101") && math.teacher.equals("Tutor")
+                    && result.courses.get(1).name.equals("第二外语"), "field or adjacent title changed");
+        }
+        PdfCourseParser.ParseResult bad = parseContent("BT 1 0 0 1 99.08 500 Tm (Math) Tj "
+                + "0 -12 Td (第1节 1-4周、) Tj 0 -12 Td (第31周) Tj ET");
+        check(bad.courses.isEmpty() && Integer.valueOf(1).equals(bad.issues.get(PdfCourseParser.Issue.WEEKS)),
+                "invalid continuation must not silently import only the prefix");
     }
 
     @Test
@@ -443,7 +481,7 @@ public class PdfCourseParserTest {
     public void testReversedStreamsWithRotatedDanglingTitle() throws Exception {
         PdfCourseParser.ParseResult result = reversedRotatedPages("Robotics");
         check(result.courses.size() == 2, "reversed page continuation must recover orphan course");
-        PdfCourseParser.ParsedCourse course = result.courses.get(0);
+        ParsedCourse course = result.courses.get(0);
         check(course.name.equals("Robotics") && course.day == 3,
                 "rotated dangling title mismatch: " + course.name);
         check(course.period == 7 && course.endPeriod == 8 && course.weeks.equals("2-14周"),
@@ -517,7 +555,7 @@ public class PdfCourseParserTest {
         PdfCourseParser.ParseResult result = PdfCourseParser.parseCourses(
                 realPdf(objectsWithContent(content, null)), MAX_PERIODS, MAX_STREAM, MAX_COURSES);
         check(result.courses.size() == 1, "localized metadata must produce one course");
-        PdfCourseParser.ParsedCourse c = result.courses.get(0);
+        ParsedCourse c = result.courses.get(0);
         check(c.day == 2 && c.period == 1 && c.endPeriod == 2, "wrong weekday/period after calibration");
         check(TimetableRules.sameWeekExpression(c.weeks, "1-8周单周"), "lost week range or parity");
         check("實作２".equals(c.name) && "Ａ/101".equals(c.room) && "葉老師".equals(c.teacher),
@@ -668,7 +706,7 @@ public class PdfCourseParserTest {
         expectThrows(() -> PdfCourseParser.parseCourses(realPdf(objects), MAX_PERIODS, 2048, MAX_COURSES));
     }
 
-    private static void assertMixedCourse(PdfCourseParser.ParsedCourse course, String name,
+    private static void assertMixedCourse(ParsedCourse course, String name,
             int day, int start, int end, String weeks) {
         check(course.name.equals(name), "font encoding changed course name: " + course.name + " instead of " + name);
         check(course.day == day && course.period == start && course.endPeriod == end && course.weeks.equals(weeks),
@@ -839,7 +877,7 @@ public class PdfCourseParserTest {
                 MAX_PERIODS, MAX_STREAM, MAX_COURSES);
         check(result.courses.size() == 4, "synthetic course count changed");
         List<String> rows = new java.util.ArrayList<>();
-        for (PdfCourseParser.ParsedCourse course : result.courses) {
+        for (ParsedCourse course : result.courses) {
             rows.add(course.day + "\t" + course.period + "\t" + course.endPeriod + "\t" + course.weeks
                     + "\t" + course.room + "\t" + course.teacher + "\t" + course.name);
         }

@@ -426,15 +426,15 @@ public final class DarkUiDeviceTest extends Instrumentation {
         for (boolean dark : new boolean[]{false, true}) {
             for (int preset = 0; preset < UiAccentPalette.COLORS.length; preset++) {
                 int accent = UiAccentPalette.COLORS[preset][dark ? 1 : 0];
-                PastelCourseSheet sheet = new PastelCourseSheet(current, dark, PastelAccent.of(accent, dark));
+                CourseBottomSheet sheet = new CourseBottomSheet(current, dark, PastelAccent.of(accent, dark));
                 LinearLayout grid = new LinearLayout(current);
                 grid.setOrientation(LinearLayout.VERTICAL);
                 int[] colors = {0xFF347B80, 0xFFAE695C};
                 String[] names = {"Audit teal", "Audit coral"};
-                PastelCourseSheet.Draft draft = new PastelCourseSheet.Draft();
+                CourseBottomSheet.Draft draft = new CourseBottomSheet.Draft();
                 draft.color = colors[0];
                 call(sheet, "renderSwatches", new Class<?>[]{LinearLayout.class, int[].class, String[].class,
-                        PastelCourseSheet.Draft.class}, grid, colors, names, draft);
+                        CourseBottomSheet.Draft.class}, grid, colors, names, draft);
                 verifySwatchLabels(sheet, grid, dark, accent, 0, "initial " + preset);
                 ViewGroup row = (ViewGroup) grid.getChildAt(0);
                 check(row.getChildAt(1).performClick(), "Parent color cell click not dispatched");
@@ -447,7 +447,7 @@ public final class DarkUiDeviceTest extends Instrumentation {
         }
     }
 
-    private void verifySwatchLabels(PastelCourseSheet sheet, LinearLayout grid, boolean dark,
+    private void verifySwatchLabels(CourseBottomSheet sheet, LinearLayout grid, boolean dark,
                                    int accent, int selected, String description) throws Throwable {
         ViewGroup row = (ViewGroup) grid.getChildAt(0);
         int background = (Integer) field(sheet, "sheetBg");

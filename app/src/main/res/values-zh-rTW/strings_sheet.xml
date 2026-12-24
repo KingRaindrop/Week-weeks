@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PastelCourseSheet. Week syntax examples (周/单/双) stay in parser syntax. -->
+<!-- CourseBottomSheet -->
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="sheet_untitled_course">未命名課程</string>
     <string name="sheet_class_time">上課時間</string>
@@ -22,7 +22,8 @@
     <string name="sheet_periods">節次</string>
     <string name="sheet_period_start">開始</string>
     <string name="sheet_period_end">結束</string>
-    <string name="sheet_weeks_hint" tools:ignore="TypographyDashes">例如 1-16周、1-16周单周，留空表示每週</string>
+    <string name="sheet_weeks_hint" tools:ignore="TypographyDashes">例如 1-16週、1-16週單週，留空表示每週</string>
+    <string name="sheet_weeks_too_long">上課週最多可填 %1$d 個字元。原文已保留，請縮短後重試。</string>
     <string name="sheet_weeks_all_chip">1-%1$d週</string>
     <string name="sheet_odd_weeks">單週</string>
     <string name="sheet_even_weeks">雙週</string>
@@ -49,7 +50,7 @@
     <string name="sheet_think_again">再想想</string>
 
     <string name="sheet_import_title">匯入課表</string>
-    <string name="sheet_import_pdf_sub">支援 PDF，以及課程清單或週課表（XLSX、CSV、TSV、TXT）</string>
+    <string name="sheet_import_file_sub">支援 PDF，以及課程清單或週課表（XLSX、CSV、TSV、TXT）</string>
     <string name="sheet_paste_title">貼上文字課表</string>
     <string name="sheet_import_paste_sub">貼上課程清單，或從試算表複製含星期表頭和節次的週課表</string>
     <string name="sheet_text_badge">文</string>
@@ -60,7 +61,7 @@
     <string name="sheet_discard">放棄</string>
     <string name="sheet_paste_intro">清單每列一門課，以 | 或 Tab 分隔。也可直接複製週課表：第一列是星期，第一欄是節次（如 1–2）。週次留空表示每週上課。</string>
     <string name="sheet_example">範例</string>
-    <string name="sheet_paste_rules" tools:ignore="TypographyDashes">星期：周一~周日、星期一、1~7 皆可\n節次：1-2、3、第9-10节\n上課週：1-16周、1-16周单周、2-16周双周、1-8周,10-16周</string>
+    <string name="sheet_paste_rules" tools:ignore="TypographyDashes">星期：週一~週日、星期一、1~7 皆可\n節次：1-2、3、第9-10節\n上課週：1-16週、1-16週單週、2-16週雙週、1-8週,10-16週</string>
     <string name="sheet_your_timetable">你的課表</string>
     <string name="sheet_paste_input_hint">把整理好的課表貼到這裡</string>
     <string name="sheet_paste_input_desc">課表文字輸入框</string>
@@ -111,7 +112,13 @@
     <string name="sheet_remind_hint">提醒受「設定 → 提醒通知」總開關控制；時間已過的提醒不會傳送。</string>
     <string name="sheet_delete_event">刪除這條日程</string>
     <string name="sheet_delete_event_title">刪除這條日程？</string>
-    <string name="sheet_delete_event_message">《%1$s》將被刪除，此操作無法復原。</string>
+    <string name="sheet_delete_event_message">將刪除《%1$s》及其提醒。</string>
+    <string name="sheet_pick_event_to_delete">選擇要刪除的日程</string>
+    <string name="sheet_delete_series_message">將刪除《%1$s》的所有日程和提醒，包括單獨改期的日程。</string>
+    <string name="sheet_event_original_date">原訂 %1$s</string>
+    <string name="sheet_undo">復原</string>
+    <string name="sheet_event_restored">日程已復原</string>
+    <string name="sheet_undo_unavailable">日程已變更或已超過復原時限，無法復原</string>
     <string name="sheet_error_custom_empty">請選擇提醒預設或填寫自訂提前分鐘數</string>
     <string name="sheet_error_custom_invalid">請輸入有效的提前提醒分鐘數</string>
     <string name="sheet_reminder_passed_title">提醒時間已過</string>
@@ -129,14 +136,14 @@
     <string name="sheet_date_label">%1$d年%2$s%3$d日 %4$s</string>
     <string name="sheet_reminder_expired_status">提醒時間已過（原設定：%1$s）</string>
 
-    <string name="sheet_mine_title">我的</string>
+    <string name="sheet_mine_title">我的日程</string>
     <string name="sheet_add_event_chip">＋ 新增日程</string>
-    <string name="sheet_mine_hint">日程會在所屬的那一週出現在「日程」清單中。</string>
+    <string name="sheet_mine_hint">點按日程查看詳情，長按可刪除。</string>
     <string name="sheet_mine_count">我的日程 · %1$d 項待辦</string>
     <string name="sheet_mine_empty">還沒有日程。例如：9月24日 10:00 去圖書館</string>
     <string name="sheet_mine_past_header">已到時間 / 已結束 · %1$d</string>
     <string name="sheet_settings">設定</string>
-    <string name="sheet_settings_sub">匯入、提醒、節次、校曆與介面色調</string>
+    <string name="sheet_settings_sub">匯入、提醒、節次與時間、學期設定和主題色</string>
     <string name="sheet_mine_row_desc">%1$s，%2$s，點按查看</string>
     <string name="sheet_mine_row_desc_past">%1$s，%2$s，%3$s，點按查看</string>
 

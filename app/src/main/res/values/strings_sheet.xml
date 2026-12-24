@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PastelCourseSheet: course/event sheets, import chooser, paste import, "Me" page. -->
+<!-- CourseBottomSheet: course/event sheets, import chooser, paste import, "My events" page. -->
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Course detail -->
     <string name="sheet_untitled_course">未命名课程</string>
@@ -25,6 +25,7 @@
     <string name="sheet_period_start">开始</string>
     <string name="sheet_period_end">结束</string>
     <string name="sheet_weeks_hint" tools:ignore="TypographyDashes">例如 1-16周、1-16周单周，留空表示每周</string>
+    <string name="sheet_weeks_too_long">上课周最多可填 %1$d 个字符。原文已保留，请缩短后重试。</string>
     <string name="sheet_weeks_all_chip">1-%1$d周</string>
     <string name="sheet_odd_weeks">单周</string>
     <string name="sheet_even_weeks">双周</string>
@@ -53,7 +54,7 @@
 
     <!-- Import -->
     <string name="sheet_import_title">导入课表</string>
-    <string name="sheet_import_pdf_sub">支持 PDF，以及课程列表或周课表（XLSX、CSV、TSV、TXT）</string>
+    <string name="sheet_import_file_sub">支持 PDF，以及课程列表或周课表（XLSX、CSV、TSV、TXT）</string>
     <string name="sheet_paste_title">粘贴文本课表</string>
     <string name="sheet_import_paste_sub">粘贴课程列表，或从表格复制含星期表头和节次的周课表</string>
     <string name="sheet_text_badge">文</string>
@@ -116,7 +117,13 @@
     <string name="sheet_remind_hint">提醒受「设置 → 提醒通知」总开关控制；时间已过的提醒不会发送。</string>
     <string name="sheet_delete_event">删除这条日程</string>
     <string name="sheet_delete_event_title">删除这条日程？</string>
-    <string name="sheet_delete_event_message">《%1$s》将被删除，此操作不能撤销。</string>
+    <string name="sheet_delete_event_message">将删除《%1$s》及其提醒。</string>
+    <string name="sheet_pick_event_to_delete">选择要删除的日程</string>
+    <string name="sheet_delete_series_message">将删除《%1$s》的全部日程和提醒，包括单独改期的日程。</string>
+    <string name="sheet_event_original_date">原定 %1$s</string>
+    <string name="sheet_undo">撤销</string>
+    <string name="sheet_event_restored">日程已恢复</string>
+    <string name="sheet_undo_unavailable">日程已更改或撤销时间已过，无法恢复</string>
     <string name="sheet_error_custom_empty">请选择提醒预设或填写自定义提前分钟数</string>
     <string name="sheet_error_custom_invalid">请输入有效的提前提醒分钟数</string>
     <string name="sheet_reminder_passed_title">提醒时间已过</string>
@@ -135,15 +142,15 @@
     <string name="sheet_date_label">%1$d年%2$s%3$d日 %4$s</string>
     <string name="sheet_reminder_expired_status">提醒时间已过（原设置：%1$s）</string>
 
-    <!-- "Me" page -->
-    <string name="sheet_mine_title">我的</string>
+    <!-- "My events" page -->
+    <string name="sheet_mine_title">我的日程</string>
     <string name="sheet_add_event_chip">＋ 添加日程</string>
-    <string name="sheet_mine_hint">日程会在它所在的那一周出现在「日程」列表里。</string>
+    <string name="sheet_mine_hint">点按日程查看详情，长按可删除。</string>
     <string name="sheet_mine_count">我的日程 · %1$d 条待办</string>
     <string name="sheet_mine_empty">还没有日程。比如：9月24日 10:00 去图书馆</string>
     <string name="sheet_mine_past_header">已到时间 / 已结束 · %1$d</string>
     <string name="sheet_settings">设置</string>
-    <string name="sheet_settings_sub">导入、提醒、节次、校历与界面色调</string>
+    <string name="sheet_settings_sub">导入、提醒、节次与时间、学期设置和主题色</string>
     <string name="sheet_mine_row_desc">%1$s，%2$s，点按查看</string>
     <string name="sheet_mine_row_desc_past">%1$s，%2$s，%3$s，点按查看</string>
 

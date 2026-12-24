@@ -22,10 +22,11 @@ final class TextTimetableParser {
             + "数据结构 | 周三 | 5-6 | 1-8周,10-16周 | 实验楼301 | 王老师\n"
             + "体育 | 周五 | 7-8 | | 体育馆 |\n"
             + "中外戏剧欣赏 | 周四 | 9-10 | 2-16周双周 | 宪梓楼407 | 侯老师";
-    private static final String EXAMPLE_ROWS = EXAMPLE.substring(EXAMPLE.indexOf('\n') + 1);
 
     static final int MAX_TEXT_CHARS = 20_000;
-    static final int MAX_FIELD_LENGTH = 60;
+    // Up to 200 rows with four 60-character text fields, doubled quotes, delimiters and a header.
+    static final int MAX_FILE_CHARS = 110_000;
+    static final int MAX_FIELD_LENGTH = TimetableRules.MAX_COURSE_FIELD_LENGTH;
     private static final String PERIOD_NUMBER = "(0?[1-9]|[1-9][0-9])";
     private static final Pattern PERIODS = Pattern.compile("^第?\\s*" + PERIOD_NUMBER
             + "\\s*(?:[节節]?\\s*(?:-|~|～|—|–|至|到)\\s*第?\\s*" + PERIOD_NUMBER + ")?\\s*[节節]?$" );
@@ -39,10 +40,10 @@ final class TextTimetableParser {
     private static final int START = 6, END = 7;
 
     static final class Result {
-        final List<PdfCourseParser.ParsedCourse> courses;
+        final List<ParsedCourse> courses;
         final List<String> errors;
 
-        Result(List<PdfCourseParser.ParsedCourse> courses, List<String> errors) {
+        Result(List<ParsedCourse> courses, List<String> errors) {
             this.courses = courses;
             this.errors = errors;
         }
@@ -68,21 +69,39 @@ final class TextTimetableParser {
 
     /** Localized column hint; {@link #FORMAT_HINT} stays Simplified for existing callers. */
     static String formatHint() {
-        return UiLang.t(FORMAT_HINT, "課程名 | 星期 | 節次 | 上課週 | 地點 | 老師",
+        return UiLanguage.t(FORMAT_HINT, "課程名 | 星期 | 節次 | 上課週 | 地點 | 老師",
                 "Course | Day | Periods | Weeks | Location | Teacher");
     }
 
     static String example() {
-        return UiLang.t(EXAMPLE,
-                "# 每行一門課，用 | 分隔；上課週、地點、老師可留空\n" + EXAMPLE_ROWS,
-                "# One course per line, separated by |. Weeks, location and teacher are optional."
-                        + " Write days as 周一~周日 (or Mon~Sun) and weeks as 1-16周\n" + EXAMPLE_ROWS);
+        return UiLanguage.t(EXAMPLE,
+                "# 每行一門課，用 | 分隔；上課週、地點、老師可留空\n"
+                        + "高等數學 | 週一 | 1-2 | 1-16週 | 教學樓A101 | 張老師\n"
+                        + "大學英語 | 週二 | 3-4 | 1-16週單週 | 外語樓203 | 李老師\n"
+                        + "資料結構 | 週三 | 5-6 | 1-8週,10-16週 | 實驗樓301 | 王老師\n"
+                        + "體育 | 週五 | 7-8 | | 體育館 |\n"
+                        + "戲劇欣賞 | 週四 | 9-10 | 2-16週雙週 | 教學樓407 | 侯老師",
+                "# One course per line, separated by |. Weeks, location and teacher are optional.\n"
+                        + "Calculus | Mon | 1-2 | 1-16 | A101 | Smith\n"
+                        + "English | Tue | 3-4 | 1-16 (odd) | B203 | Lee\n"
+                        + "Data Structures | Wed | 5-6 | 1-8,10-16 | Lab 301 | Chen\n"
+                        + "Physical Education | Fri | 7-8 | | Gym |\n"
+                        + "Drama | Thu | 9-10 | 2-16 (even) | A407 | Wilson");
     }
 
     /** Detects comma/semicolon CSV or legacy pipe/tab rows, preserving source line numbers. */
     static Result parse(String text, int maxPeriods, int maxCourses) {
+        return parse(text, maxPeriods, maxCourses, MAX_TEXT_CHARS);
+    }
+
+    /** File imports run off the UI thread and can contain a full exported timetable. */
+    static Result parseFile(String text, int maxPeriods, int maxCourses) {
+        return parse(text, maxPeriods, maxCourses, MAX_FILE_CHARS);
+    }
+
+    private static Result parse(String text, int maxPeriods, int maxCourses, int limit) {
         if (text == null || text.trim().isEmpty()) return emptyInput();
-        if (text.length() > MAX_TEXT_CHARS) return oversizedInput();
+        if (text.length() > limit) return oversizedInput(limit);
         String normalized = text.replace("\r\n", "\n").replace('\r', '\n').replace('\u00a0', ' ');
         if (normalized.startsWith("\uFEFF")) normalized = normalized.substring(1);
         char declared = '\0';
@@ -97,7 +116,7 @@ final class TextTimetableParser {
                 if (directive.regionMatches(true, 0, "sep=", 0, 4)) {
                     String separator = directive.substring(4);
                     if (separator.length() != 1 || ",;\t|｜".indexOf(separator.charAt(0)) < 0) {
-                        return errorResult(UiLang.t("sep= 声明仅支持逗号、分号、Tab 或竖线分隔符",
+                        return errorResult(UiLanguage.t("sep= 声明仅支持逗号、分号、Tab 或竖线分隔符",
                                 "sep= 宣告僅支援逗號、分號、Tab 或直線分隔符號",
                                 "sep= supports only comma, semicolon, tab or pipe delimiters"));
                     }
@@ -108,9 +127,15 @@ final class TextTimetableParser {
             }
             start = end + 1;
         }
-        char delimiter = declared == '\0' ? detectDelimiter(normalized) : declared;
+        Character delimiter = declared;
+        if (declared == '\0') delimiter = detectDelimiter(normalized);
+        if (delimiter == null) {
+            return errorResult(UiLanguage.t("无法区分逗号和分号分隔的课表，请添加表头或在首行指定 sep=, 或 sep=;",
+                    "無法區分逗號和分號分隔的課表，請加上表頭或在首行指定 sep=, 或 sep=;",
+                    "Ambiguous CSV delimiter. Add a header or put sep=, or sep=; on the first line"));
+        }
         return parseTable(tokenize(normalized, delimiter), maxPeriods, maxCourses,
-                declared == '\0' && delimiter == '\0', java.util.Collections.emptyList());
+                delimiter == '\0', java.util.Collections.emptyList());
     }
 
     /**
@@ -160,21 +185,25 @@ final class TextTimetableParser {
                                      List<WeeklyGridParser.Merge> merges) {
         WeeklyGridParser.Header grid = WeeklyGridParser.detect(rows);
         if (grid != null) return WeeklyGridParser.parse(rows, grid, merges, maxPeriods, maxCourses);
-        if (!merges.isEmpty()) return errorResult(merges.get(0).ref + ": " + UiLang.t(
+        if (!merges.isEmpty()) return errorResult(merges.get(0).ref + ": " + UiLanguage.t(
                 "仅能识别周课表中同一星期的纵向合并；列表请取消合并", "僅能辨識週課表中同一星期的縱向合併；清單請取消合併",
                 "Only vertical lesson merges in a weekly grid are supported. Unmerge cells in a course list"));
         return parseRecords(rows, maxPeriods, maxCourses, legacyTail);
     }
 
     private static Result emptyInput() {
-        return errorResult(UiLang.t("内容为空，请按示例格式粘贴课表", "內容為空，請按範例格式貼上課表",
+        return errorResult(UiLanguage.t("内容为空，请按示例格式粘贴课表", "內容為空，請按範例格式貼上課表",
                 "Nothing to import. Paste your timetable in the example format"));
     }
 
     private static Result oversizedInput() {
-        return errorResult(UiLang.t("内容超过 " + MAX_TEXT_CHARS + " 字，请分批导入",
-                "內容超過 " + MAX_TEXT_CHARS + " 字，請分批匯入",
-                "Text exceeds " + MAX_TEXT_CHARS + " characters. Import it in parts"));
+        return oversizedInput(MAX_TEXT_CHARS);
+    }
+
+    private static Result oversizedInput(int limit) {
+        return errorResult(UiLanguage.t("内容超过 " + limit + " 字，请分批导入",
+                "內容超過 " + limit + " 字，請分批匯入",
+                "Text exceeds " + limit + " characters. Import it in parts"));
     }
 
     private static Result errorResult(String error) {
@@ -184,11 +213,11 @@ final class TextTimetableParser {
     }
 
     private static String prefix(int line) {
-        return UiLang.t("第 " + line + " 行：", "第 " + line + " 行：", "Line " + line + ": ");
+        return UiLanguage.t("第 " + line + " 行：", "第 " + line + " 行：", "Line " + line + ": ");
     }
 
     private static Result parseRecords(List<Row> rows, int maxPeriods, int maxCourses, boolean legacyOptionalTail) {
-        List<PdfCourseParser.ParsedCourse> courses = new ArrayList<>();
+        List<ParsedCourse> courses = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         int[] columns = null;
         int headerWidth = 0;
@@ -196,7 +225,7 @@ final class TextTimetableParser {
         for (Row row : rows) {
             String prefix = prefix(row.line);
             if (row.malformed) {
-                errors.add(prefix + UiLang.t("分隔文本引号格式错误", "分隔文字引號格式錯誤",
+                errors.add(prefix + UiLanguage.t("分隔文本引号格式错误", "分隔文字引號格式錯誤",
                         "Malformed quoted delimited record"));
                 continue;
             }
@@ -207,7 +236,7 @@ final class TextTimetableParser {
                 if (mapping != null) {
                     if (mapping[NAME] < 0 || mapping[DAY] < 0 || (mapping[PERIOD] < 0 && mapping[START] < 0)
                             || (mapping[PERIOD] >= 0 && (mapping[START] >= 0 || mapping[END] >= 0))) {
-                        errors.add(prefix + UiLang.t("表头需包含且不能重复：课程名、星期、节次（或开始/结束节次）",
+                        errors.add(prefix + UiLanguage.t("表头需包含且不能重复：课程名、星期、节次（或开始/结束节次）",
                                 "表頭需包含且不能重複：課程名、星期、節次（或開始/結束節次）",
                                 "Header needs unique course, day and periods (or start/end period) columns"));
                         return new Result(courses, errors);
@@ -225,16 +254,16 @@ final class TextTimetableParser {
             }
             List<String> fields = row.fields;
             if (columns == null && fields.size() < 3) {
-                errors.add(prefix + UiLang.t("至少需要「课程名 | 星期 | 节次」三项，用 | 分隔",
+                errors.add(prefix + UiLanguage.t("至少需要「课程名 | 星期 | 节次」三项，用 | 分隔",
                         "至少需要「課程名 | 星期 | 節次」三項，用 | 分隔",
                         "Needs at least 3 fields (course | day | periods), separated by |"));
                 continue;
             }
             if (fields.size() > (columns == null ? 6 : headerWidth)) {
                 errors.add(prefix + (columns == null
-                        ? UiLang.t("最多 6 项（" + FORMAT_HINT + "）", "最多 6 項（" + formatHint() + "）",
+                        ? UiLanguage.t("最多 6 项（" + FORMAT_HINT + "）", "最多 6 項（" + formatHint() + "）",
                                 "At most 6 fields (" + formatHint() + ")")
-                        : UiLang.t("列数超过表头，检查分隔符或引号", "欄數超過表頭，請檢查分隔符號或引號",
+                        : UiLanguage.t("列数超过表头，检查分隔符或引号", "欄數超過表頭，請檢查分隔符號或引號",
                                 "More columns than the header; check delimiters or quotes")));
                 continue;
             }
@@ -245,7 +274,7 @@ final class TextTimetableParser {
                     String end = mapped(fields, columns, END);
                     // Separate start/end columns each contain one period, never an embedded range.
                     if (!singlePeriod(start) || (!end.isEmpty() && !singlePeriod(end))) {
-                        errors.add(prefix + UiLang.t("开始/结束节次列必须各填一个正整数节次",
+                        errors.add(prefix + UiLanguage.t("开始/结束节次列必须各填一个正整数节次",
                                 "開始/結束節次欄必須各填一個正整數節次",
                                 "Start/end period columns must each contain one positive period number"));
                         continue;
@@ -257,13 +286,13 @@ final class TextTimetableParser {
             }
             String name = cell(fields, NAME);
             if (name.isEmpty()) {
-                errors.add(prefix + UiLang.t("课程名不能为空", "課程名不能為空", "Course name is required"));
+                errors.add(prefix + UiLanguage.t("课程名不能为空", "課程名不能為空", "Course name is required"));
                 continue;
             }
             int day = parseDay(cell(fields, DAY));
             if (day < 0) {
                 String dayText = cell(fields, DAY);
-                errors.add(prefix + UiLang.t("无法识别星期「" + dayText + "」，请写成 周一 ~ 周日",
+                errors.add(prefix + UiLanguage.t("无法识别星期「" + dayText + "」，请写成 周一 ~ 周日",
                         "無法識別星期「" + dayText + "」，請寫成 周一 ~ 周日",
                         "Unrecognized day \"" + dayText + "\". Use 周一 ~ 周日 or Mon ~ Sun"));
                 continue;
@@ -271,7 +300,7 @@ final class TextTimetableParser {
             Matcher period = period(cell(fields, PERIOD));
             if (!period.matches()) {
                 String periodText = cell(fields, PERIOD);
-                errors.add(prefix + UiLang.t("无法识别节次「" + periodText + "」，请写成 1-2 或 3",
+                errors.add(prefix + UiLanguage.t("无法识别节次「" + periodText + "」，请写成 1-2 或 3",
                         "無法識別節次「" + periodText + "」，請寫成 1-2 或 3",
                         "Unrecognized periods \"" + periodText + "\". Use e.g. 1-2 or 3"));
                 continue;
@@ -279,38 +308,39 @@ final class TextTimetableParser {
             int start = Integer.parseInt(period.group(1));
             int end = period.group(2) == null ? start : Integer.parseInt(period.group(2));
             if (end < start) {
-                errors.add(prefix + UiLang.t("结束节次不能早于开始节次", "結束節次不能早於開始節次",
+                errors.add(prefix + UiLanguage.t("结束节次不能早于开始节次", "結束節次不能早於開始節次",
                         "End period can't be before the start period"));
                 continue;
             }
             if (end > maxPeriods) {
-                errors.add(prefix + UiLang.t("节次最多到第 " + maxPeriods + " 节", "節次最多到第 " + maxPeriods + " 節",
+                errors.add(prefix + UiLanguage.t("节次最多到第 " + maxPeriods + " 节", "節次最多到第 " + maxPeriods + " 節",
                         "Periods go up to " + maxPeriods));
                 continue;
             }
-            String weeks = normalizeWeeks(cell(fields, WEEKS));
+            String rawWeeks = cell(fields, WEEKS);
+            String weeks = normalizeWeeks(rawWeeks);
             if (!TimetableRules.parseWeeks(weeks).valid) {
-                errors.add(prefix + UiLang.t("无法识别上课周「" + weeks + "」，请写成 1-16周、1-16周单周 或留空",
-                        "無法識別上課週「" + weeks + "」，請寫成 1-16周、1-16周单周 或留空",
-                        "Unrecognized weeks \"" + weeks + "\". Use e.g. 1-16周 or 1-16周单周, or leave blank"));
+                errors.add(prefix + UiLanguage.t("无法识别上课周「" + rawWeeks + "」，请写成 1-16周、1-16周单周 或留空",
+                        "無法識別上課週「" + rawWeeks + "」，請寫成 1-16週、1-16週單週 或留空",
+                        "Unrecognized weeks \"" + rawWeeks + "\". Use 1-16 or 1-16 (odd), or leave blank"));
                 continue;
             }
             String room = cell(fields, ROOM);
             String teacher = cell(fields, TEACHER);
-            if (name.length() > MAX_FIELD_LENGTH || cell(fields, WEEKS).length() > MAX_FIELD_LENGTH
+            if (name.length() > MAX_FIELD_LENGTH || rawWeeks.length() > MAX_FIELD_LENGTH
                     || weeks.length() > MAX_FIELD_LENGTH || room.length() > MAX_FIELD_LENGTH || teacher.length() > MAX_FIELD_LENGTH) {
-                errors.add(prefix + UiLang.t("单项内容不能超过 " + MAX_FIELD_LENGTH + " 字",
+                errors.add(prefix + UiLanguage.t("单项内容不能超过 " + MAX_FIELD_LENGTH + " 字",
                         "單項內容不能超過 " + MAX_FIELD_LENGTH + " 字",
                         "Each field can be at most " + MAX_FIELD_LENGTH + " characters"));
                 continue;
             }
             if (courses.size() >= maxCourses) {
-                errors.add(UiLang.t("课程超过 " + maxCourses + " 门上限，第 " + row.line + " 行起未读取",
+                errors.add(UiLanguage.t("课程超过 " + maxCourses + " 门上限，第 " + row.line + " 行起未读取",
                         "課程超過 " + maxCourses + " 門上限，第 " + row.line + " 行起未讀取",
                         "Course limit of " + maxCourses + " reached. Lines from " + row.line + " were not read"));
                 break;
             }
-            PdfCourseParser.ParsedCourse course = new PdfCourseParser.ParsedCourse();
+            ParsedCourse course = new ParsedCourse();
             course.name = name;
             course.day = day;
             course.period = start;
@@ -321,7 +351,7 @@ final class TextTimetableParser {
             courses.add(course);
         }
         if (courses.isEmpty() && errors.isEmpty()) {
-            errors.add(UiLang.t("没有找到课程行，请按示例格式粘贴", "沒有找到課程行，請按範例格式貼上",
+            errors.add(UiLanguage.t("没有找到课程行，请按示例格式粘贴", "沒有找到課程行，請按範例格式貼上",
                     "No course lines found. Paste in the example format"));
         }
         return new Result(courses, errors);
@@ -354,10 +384,7 @@ final class TextTimetableParser {
     }
 
     static String normalizeWeeks(String value) {
-        String weeks = TimetableRules.scheduleNotation(value).replace('週', '周').replace('單', '单').replace('雙', '双');
-        if (weeks.equalsIgnoreCase("every week") || weeks.equalsIgnoreCase("all weeks")) return "每周";
-        return weeks.replaceAll("(?i)\\bweeks?\\b", "周")
-                .replaceAll("(?i)\\bodd\\b", "单").replaceAll("(?i)\\beven\\b", "双");
+        return TimetableRules.normalizeWeeks(value);
     }
 
     /** A header must have at least two recognized cells, avoiding prefix-based data loss. */
@@ -401,7 +428,8 @@ final class TextTimetableParser {
         }
     }
 
-    private static char detectDelimiter(String text) {
+    /** Null means conflicting evidence in an otherwise plausible headerless CSV. */
+    private static Character detectDelimiter(String text) {
         // Bounded input is probed with the same lexer used by the final parse. Header/required
         // field evidence beats punctuation counts, so literal pipes in a CSV name are not separators.
         char[] delimiters = {'\0', ',', ';'}; // NUL means the existing mixed pipe/TSV mode.
@@ -420,17 +448,52 @@ final class TextTimetableParser {
             if (score > bestHeader) { bestHeader = score; selected = delimiters[i]; }
         }
         if (bestHeader >= 2) return selected;
-        // Existing legacy/CSV interpretations win ties; new semicolon support must not reinterpret
-        // a formerly valid pipe/TSV record or comma CSV merely because its text contains semicolons.
-        for (int i = 0; i < delimiters.length; i++) {
-            if (hasRequiredFields(firstRows[i])) return delimiters[i];
+        if (hasRequiredFields(firstRows[0])) return '\0';
+        boolean comma = hasRequiredFields(firstRows[1]), semicolon = hasRequiredFields(firstRows[2]);
+        if (comma && semicolon) {
+            // In "Math;Mon;1-2;1,3,5" the last two weeks also look like Wednesday, period 5.
+            // Only probe the remaining records on a tie. A consistent table beats one ambiguous
+            // row, then an explicit list of weeks beats punctuation inside a free-text name.
+            CsvEvidence commas = new CsvEvidence(text, ',', ';');
+            CsvEvidence semicolons = new CsvEvidence(text, ';', ',');
+            if (commas.consistent != semicolons.consistent) return commas.consistent ? ',' : ';';
+            if (semicolons.weekList && commas.weekList) return null;
+            if (semicolons.weekList) return ';';
         }
+        if (comma) return ','; // Preserve comma CSV precedence without contrary structural evidence.
+        if (semicolon) return ';';
         for (int minimum : new int[]{3, 2}) {
             for (int i = 0; i < delimiters.length; i++) {
                 if (firstRows[i] != null && firstRows[i].fields.size() >= minimum) return delimiters[i];
             }
         }
         return '\0';
+    }
+
+    private static final class CsvEvidence {
+        private static final Pattern NUMERIC_LIST = Pattern.compile("[0-9]{1,2}(?:\\s*[,;]\\s*[0-9]{1,2})+");
+        boolean consistent = true, weekList;
+
+        CsvEvidence(String text, char delimiter, char other) {
+            for (Row row : tokenize(text, delimiter)) {
+                if (row.comment || (!row.malformed && blank(row.fields))) continue;
+                if (row.malformed || row.fields.size() < 3 || row.fields.size() > 6) {
+                    consistent = false;
+                    continue;
+                }
+                String weeks = cell(row.fields, WEEKS);
+                boolean list = false;
+                if (weeks.length() <= MAX_FIELD_LENGTH && weeks.indexOf(other) > 0
+                        && weeks.lastIndexOf(other) < weeks.length() - 1) {
+                    String normalized = normalizeWeeks(weeks);
+                    // A list such as 31,3,5 still signals the dialect. Leave bounds checking to
+                    // parseRecords, instead of silently turning the invalid week into a course name.
+                    list = NUMERIC_LIST.matcher(normalized).matches() || TimetableRules.parseWeeks(normalized).valid;
+                }
+                if (list) weekList = true;
+                else if (!hasRequiredFields(row)) consistent = false;
+            }
+        }
     }
 
     private static int headerScore(Row row) {

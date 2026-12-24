@@ -172,11 +172,11 @@ public class XlsxTimetableParserTest {
     @Test public void weeklyGridResolvesTitleAndVerticalMergesUsingActualPeriodLabels() throws Exception {
         String rows=row(cell("示例課程表"))+GRID_HEAD+row(cell("第０１節")+cell("A/B 設計\n週次：１－８週（單週）\n教室：A/101\n教師：Lin"))+row(cell("2-3")+cell("")+cell("Math"));
         TimetableFileParser.Result result=TimetableFileParser.parse(zip(gridBook(merge("A1:C1")+merge("B3:B4"),rows)),"grid.xlsx",16,1048576,30);
-        assertEquals(2,result.courses.size());PdfCourseParser.ParsedCourse a=result.courses.get(0);
+        assertEquals(2,result.courses.size());ParsedCourse a=result.courses.get(0);
         assertEquals("A/B 設計",a.name);assertEquals(3,a.day);assertEquals(1,a.period);assertEquals(3,a.endPeriod);
         assertTrue(TimetableRules.parseWeeks(a.weeks).weeks[7]);assertFalse(TimetableRules.parseWeeks(a.weeks).weeks[2]);
         assertEquals("A/101",a.room);assertEquals("Lin",a.teacher);
-        PdfCourseParser.ParsedCourse b=result.courses.get(1);assertEquals(1,b.day);assertEquals(2,b.period);assertEquals(3,b.endPeriod);
+        ParsedCourse b=result.courses.get(1);assertEquals(1,b.day);assertEquals(2,b.period);assertEquals(3,b.endPeriod);
     }
     @Test public void badGridMergesCannotHideDataOrInventAWeekdayOrPeriod() throws Exception {
         String valid=GRID_HEAD+row(cell("1")+cell("Math"))+row(cell("2")+cell(""));

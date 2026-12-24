@@ -31,7 +31,7 @@ public class CalendarSetupFlowTest {
     public void importPromptsOnlyAfterChangesAreSaved() throws Exception {
         String source = activitySource();
         String flow = source.substring(source.indexOf("private void showImportReview("),
-                source.indexOf("private byte[] readUriBytes"));
+                source.indexOf("private ImportPlanner.Preparer<Course> importDefaults"));
         int staged = flow.indexOf("ImportReview model = new ImportReview(");
         int preview = flow.indexOf("new ImportReviewList(this, flow, model,");
         int submit = flow.indexOf("review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener");

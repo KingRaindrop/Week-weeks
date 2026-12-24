@@ -9,7 +9,7 @@ public class WeeklyGridImportTest {
         String text="\tThu\tMon\tSun\n第01-02节\tArt/A\t\t\n3\t\t\"Logic\nWeeks: 2-8 even\nRoom: A|101\nTeacher: May\"\t";
         TextTimetableParser.Result r=TextTimetableParser.parse(text,12,20);
         assertTrue(r.errors.toString(),r.errors.isEmpty());assertEquals(2,r.courses.size());
-        PdfCourseParser.ParsedCourse a=r.courses.get(0), b=r.courses.get(1);
+        ParsedCourse a=r.courses.get(0), b=r.courses.get(1);
         assertEquals("Art/A",a.name);assertEquals(3,a.day);assertEquals(1,a.period);assertEquals(2,a.endPeriod);
         assertEquals("Logic",b.name);assertEquals(0,b.day);assertEquals(3,b.period);assertEquals(3,b.endPeriod);
         assertEquals("A|101",b.room);assertEquals("May",b.teacher);assertTrue(TimetableRules.parseWeeks(b.weeks).weeks[8]);

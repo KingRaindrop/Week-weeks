@@ -392,6 +392,98 @@ public final class ReminderRegressionTest {
         "boot skips consumed one-shots and restores the next recurring occurrence with its own generation");
   deliver(cold,alarm(c,repeatCode));check(c.notifications.count==3,"restored subsequent recurring alarm can deliver");
  }
+ // A fixed 08:00 course with a 30-minute lead. The planner emits a separate entry for
+ // each moved lesson; the original chain excludes both moved and cancelled dates.
+ private static ReminderPlanBuilder.CourseDetails weeklyDetails(int... mondays){
+  return new ReminderPlanBuilder.CourseDetails(){
+   public boolean activeChange(Course c,LessonSchedule.Change change){return change.target!=0;}
+   public long[] triggerTimes(Course c,long after){
+    int[] dates=c.actualDate==0?mondays:new int[]{c.actualDate};
+    return Arrays.stream(dates).filter(d->!c.changes.containsKey(d))
+            .mapToLong(d->ScheduleDay.time(d,450)).filter(t->t>after).toArray();
+   }
+   public String timeLabel(Course c){return "08:00-08:45";}
+   public int leadMinutes(Course c){return 30;}
+  };
+ }
+ private static Course except(Course original,int source,int target){
+  Course copy=original.copy();int period=target==0?0:1;
+  copy.changes.put(source,new LessonSchedule.Change(source,target,period,period,original.room));
+  return copy;
+ }
+ private static void courseExceptionChecks(){
+  // Keep all fixed dates ahead of the real clock. Only advance the edit cutoff;
+  // the alarm double holds the original 07:30 broadcast until explicit delivery.
+  int today=ScheduleDay.at(System.currentTimeMillis()),first=ScheduleDay.shift(today,14-ScheduleDay.weekday(today));
+  int second=ScheduleDay.shift(first,7),third=ScheduleDay.shift(first,14),tuesday=ScheduleDay.shift(second,1);
+  long due=ScheduleDay.time(first,450),next=ScheduleDay.time(second,450),last=ScheduleDay.time(third,450);
+  Course course=course(71,"Monday");course.period=1;
+  int code=ReminderPlanBuilder.courseRequestCode(course);
+  ReminderPlanBuilder.CourseDetails term=weeklyDetails(first,second,third);
+  for(String mode:List.of("cancel","move","cancel last")){
+   boolean move=mode.equals("move"),finalLesson=mode.equals("cancel last");
+   ReminderPlanBuilder.CourseDetails dates=finalLesson?weeklyDetails(first,second):term;
+   Course changed=except(course,second,move?tuesday:0);
+   for(long delta:new long[]{-1L,0L,1L,300_000L}){
+    String test=mode+" at 07:30 + "+delta+"ms";
+    Context c=new Context();c.alarms.allowed=false;
+    if(move)ReminderScheduler.replaceSchedule(c,ReminderPlanBuilder.buildForMatching(List.of(course),List.of(),dates));
+    else edit(c,List.of(course),List.of(),due-1,dates,true,true);
+    Intent held=alarm(c,code);c.prefs.edit().putString("test_source",test).commit();
+    edit(new Context(c),List.of(changed),List.of(),due+delta,dates,true,true);
+    check(c.alarms.pending.containsKey(code)&&alarm(c,code)==held&&c.alarms.times.get(code)==due,
+          "editing a later lesson retains the actual first token: "+test);
+    check(!c.alarms.times.containsValue(next)&&c.alarms.fallbackCalls==(move?2:1)
+          &&(!move||c.alarms.times.containsValue(ScheduleDay.time(tuesday,450))),"only a moved lesson gets a separate alarm: "+test);
+    Context cold=new Context(c);refresh(cold,ReminderPlanBuilder.buildForMatching(List.of(changed),List.of(),dates),true,true);
+    check(alarm(c,code)==held,"foreground reload retains the pending course: "+test);
+    int calls=c.alarms.fallbackCalls;
+    deliver(cold,held);deliver(new Context(cold),held);
+    check(c.notifications.count==1&&"Monday".equals(c.notifications.last.title),"retained course delivers exactly once: "+test);
+    check(finalLesson?c.alarms.fallbackCalls==calls:c.alarms.fallbackCalls==calls+1&&c.alarms.times.get(code)==last,
+          "continuation uses the new lesson dates: "+test);
+   }
+  }
+  Context c=new Context();edit(c,List.of(course),List.of(),due-1,term,true,true);
+  Intent firstAlarm=alarm(c,code);
+  Intent wrong=new Intent().putExtra(ReminderScheduler.EXTRA_REQUEST_CODE,code)
+          .putExtra(ReminderScheduler.EXTRA_GENERATION,firstAlarm.getLongExtra(ReminderScheduler.EXTRA_GENERATION,-1))
+          .putExtra(ReminderScheduler.EXTRA_TRIGGER_AT,next);
+  deliver(c,wrong);check(c.notifications.count==0&&alarm(c,code)==firstAlarm,"eligible but unarmed course date cannot notify");
+  deliver(c,firstAlarm);Intent held=alarm(c,code);
+  edit(new Context(c),List.of(except(course,third,0)),List.of(),next+1,term,true,true);
+  check(c.alarms.pending.containsKey(code)&&alarm(c,code)==held,"second lesson retains its own receipt after delivery of the first");
+  deliver(c,firstAlarm);deliver(c,held);deliver(c,held);
+  check(c.notifications.count==2&&c.alarms.exactCalls==2,"consumed course dates and cancelled successor are never replayed");
+
+  c=new Context();Course skipped=except(course,second,0);
+  edit(c,List.of(skipped),List.of(),due+1,term,true,true);Intent later=alarm(c,code);
+  edit(c,List.of(course),List.of(),due+2,term,true,true);
+  check(alarm(c,code)!=later&&c.alarms.times.get(code)==next,"restoring an earlier future lesson preempts the later token");
+  deliver(c,later);check(c.notifications.count==0,"superseded course alarm cannot notify");
+
+  for(String mode:List.of("cancel current","move current","room","lost token","legacy","restored legacy")){
+   c=new Context();edit(c,List.of(course),List.of(),due-1,term,true,true);held=alarm(c,code);
+   Course changed=skipped.copy();
+   if(mode.equals("cancel current"))changed=except(course,first,0);
+   if(mode.equals("move current"))changed=except(course,first,ScheduleDay.shift(first,1));
+   if(mode.equals("room"))changed.room="Elsewhere";
+   if(mode.equals("lost token"))PendingIntent.simulateForceStop(c);
+   if(mode.endsWith("legacy")){
+    JSONObject plan=new JSONObject(c.prefs.getString(PLAN,null));
+    plan.optJSONArray("entries").optJSONObject(0).put("pendingTriggerAt",null);
+    c.prefs.edit().putString(PLAN,plan.toString()).commit();
+    if(mode.equals("restored legacy")){
+     PendingIntent.simulateForceStop(c);boot(c,Intent.ACTION_BOOT_COMPLETED);held=alarm(c,code);
+    }
+   }
+   edit(c,List.of(changed),List.of(),due+300_000L,term,true,true);
+   boolean restored=mode.equals("restored legacy");
+   check(restored?alarm(c,code)==held:alarm(c,code)!=held&&c.alarms.times.values().stream().allMatch(t->t>due),
+         "only verified system submissions survive an edit, without backfill: "+mode);
+   deliver(c,held);check(c.notifications.count==(restored?1:0),"course delivery after "+mode);
+  }
+ }
  private static Context queueSeries(PersonalEvent series,long after){
   Context c=new Context();c.alarms.allowed=false;
   edit(c,List.of(),List.of(series),after,null,true,true);
@@ -826,7 +918,7 @@ public final class ReminderRegressionTest {
   TimeZone savedZone=TimeZone.getDefault();
   try{
    TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
-   editChecks();seriesExceptionChecks();collisionAndLockEditChecks();legacyPlanChecks();
+   editChecks();courseExceptionChecks();seriesExceptionChecks();collisionAndLockEditChecks();legacyPlanChecks();
   }finally{TimeZone.setDefault(savedZone);}
    System.out.println("ReminderRegressionTest: "+checks+" behavioral checks passed (actual scheduler + receivers; Android service doubles).");
  }
@@ -847,7 +939,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 foreach ($entry in $sources.GetEnumerator()) {
     [System.IO.File]::WriteAllText((Join-Path $out $entry.Key), $entry.Value, $utf8)
 }
-$production = @('TimetableRules.java','ReminderScheduler.java','ReminderPlanBuilder.java','ClassReminderReceiver.java','ReminderBootReceiver.java','ReminderDiagnostics.java','ReminderDiagnosticRules.java','PersonalEvent.java','EventSeries.java','EventReminderRules.java','ScheduleDay.java','RepeatAlarm.java','ReminderTiming.java','UiLang.java','SafePreferences.java','PreferenceTransaction.java','Course.java','CourseColorRules.java','CoursePalette.java','LessonSchedule.java','AgendaDates.java') |
+$production = @('TimetableRules.java','ReminderScheduler.java','ReminderPlanBuilder.java','ClassReminderReceiver.java','ReminderBootReceiver.java','ReminderDiagnostics.java','ReminderDiagnosticRules.java','PersonalEvent.java','EventSeries.java','EventReminderRules.java','ScheduleDay.java','RepeatAlarm.java','ReminderTiming.java','UiLanguage.java','SafePreferences.java','PreferenceTransaction.java','Course.java','CourseColorRules.java','CoursePalette.java','LessonSchedule.java','AgendaDates.java') |
     ForEach-Object { Join-Path $root ('app\src\main\java\com\weekweeks\app\' + $_) }
 & $javac -encoding UTF-8 --release 17 -d $out @generated @production
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

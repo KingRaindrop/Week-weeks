@@ -33,9 +33,9 @@ macOS / Linux: set the equivalent environment variables, then use `./gradlew`.
 | `release` | `com.weekweeks.app` | Production build, release signing when configured, R8 and resource shrinking |
 | `pastel` | `com.weekweeks.app.pastel` | Internal compatibility test entry, debug signing, not a separate product |
 
-所有构建均默认使用同一套最新界面。`Pastel*` 类名和 `PASTEL_UI` 开关是内部实现名称，不是“清新版”产品定位。
+当前正式版本为 **v1.3.0**（`versionCode 16`）。三种构建使用同一套界面。需要与正式版并存时，可运行 `assemblePastel` 生成独立测试包。
 
-All build types use the current interface by default. Internal `Pastel*` names and the `PASTEL_UI` flag do not identify a separate consumer edition.
+All three builds use the same UI. Run `assemblePastel` to build a test APK that can coexist with the official installation. The two packages store their data separately.
 
 `debug` and `release` share an application ID but normally have different signing keys. Android will not install one over the other when certificates differ. Do not uninstall an existing installation without backing up anything you need; uninstalling removes its local data.
 
@@ -77,8 +77,13 @@ Use an alias that actually exists in your keystore. Renaming a product is not a 
 ```powershell
 .\gradlew.bat lintDebug lintRelease testDebugUnitTest testReleaseUnitTest assembleRelease
 
+# Compile all three variants and run debug and release unit tests with cached dependencies
+.\tools\verify-logic.ps1 -Offline
+
 # Behavioral tests using deterministic Android service doubles
 .\tools\verify-reminders.ps1
+.\tools\verify-stored-data.ps1
+.\tools\security-audit.ps1
 ```
 
 提醒脚本要求 `JAVA_HOME`。它验证真实调度器与接收器的逻辑，但不验证 Android IPC、真实 Keystore 或设备通知送达。JUnit 同样不替代设备交互和视觉测试。
@@ -107,17 +112,44 @@ adb -s $device shell am instrument -w com.weekweeks.app.audit.test/com.weekweeks
 
 Require the explicit `PARSER PASS` marker, not only a successful ADB exit code. The UI refinement audit requires the separately obtained OPPO Sans font; the agenda timeline audit only requires it when invoked with `-e font oppo_sans`. The course/parser audit removes main font assets. Normal application builds fall back to the system font if the optional file is absent.
 
+验证滑动切周、备份恢复和数据管理时，使用 [data-audit 构建脚本](<../tools/data-audit.init.gradle>) 及其[测试清单](<../tools/data-audit/AndroidManifest.xml>)。按上例设置 `$device`，仅在隔离测试包中运行。这个构建会关闭自动测试课程并排除本地字体。
+
+The data audit uses a disposable app ID, disables automatic test courses and omits local fonts. Check for `SWIPE NAVIGATION DEVICE PASS` and each scenario’s `FOLLOWUP AUDIT PASS` in the output.
+
+```powershell
+.\gradlew.bat -I tools/data-audit.init.gradle assembleDebug assembleDebugAndroidTest
+if ($LASTEXITCODE -ne 0) { throw "Audit build failed" }
+$app = "app/build/outputs/apk/debug"
+$test = "app/build/outputs/apk/androidTest/debug"
+if ((Get-Content "$app/output-metadata.json" -Raw | ConvertFrom-Json).applicationId -ne "com.weekweeks.app.audit") { throw "Expected audit APK" }
+if ((Get-Content "$test/output-metadata.json" -Raw | ConvertFrom-Json).applicationId -ne "com.weekweeks.app.audit.test") { throw "Expected audit test APK" }
+adb -s $device install -r "$app/app-debug.apk"
+if ($LASTEXITCODE -ne 0) { throw "Audit APK installation failed" }
+adb -s $device install -r "$test/app-debug-androidTest.apk"
+if ($LASTEXITCODE -ne 0) { throw "Test APK installation failed" }
+adb -s $device shell am instrument -w com.weekweeks.app.audit.test/com.weekweeks.app.SwipeNavigationDeviceTest
+foreach ($scenario in "BackupDeviceChecks", "DataManagementDeviceChecks") {
+    adb -s $device shell am instrument -w -e scenario $scenario com.weekweeks.app.audit.test/com.weekweeks.app.FollowupAuditDeviceTest
+}
+.\gradlew.bat assembleDebug
+```
+
 公开测试夹具位于 `app/src/test/resources` 和 `app/src/androidTest/assets/parser-fixtures`，均使用虚构内容，不依赖忽略的 `samples/` 目录或私人课表。导入模板可在[模板目录](<templates/>)下载；重新生成方法见[夹具生成器](<../tools/create-import-samples.py>)。
 
-发布前替换合成 PDF 后，Debug／Release 各 368 项单元测试、Android 解析器 `PARSER PASS` 与常规 Debug 构建已重新验证通过。
+历史验证记录中，替换合成 PDF 后，Debug／Release 各 368 项单元测试、Android 解析器 `PARSER PASS` 与常规 Debug 构建均重新验证通过。
 
 ## 项目结构 / Source map
 
 ```text
 app/src/main/java/com/weekweeks/app/
   MainActivity.java          Navigation and feature integration
-  PastelTimetableView.java   Current timetable interface
-  PastelCourseSheet.java     Course and event sheets
+  TimetableView.java         Week and list views
+  ui/timetable/              Responsive grid and week title swipe
+  CourseBottomSheet.java     Course and event sheets
+  MyEventsPage.java          Personal event management
+  importer/TimetableDocument.java   File picker, bounded reads and permission release
+  ImportReview.java          Import preview and conflict checks
+  TimetableRules.java        Shared week syntax and validation
   PdfCourseParser.java       Text-based PDF extraction
   TextTimetableParser.java   Pasted timetable parsing
   TimetableFileParser.java   PDF / XLSX / CSV / TSV / TXT dispatch
@@ -125,6 +157,12 @@ app/src/main/java/com/weekweeks/app/
   DisplayMode.java           Course / agenda / combined content filters
   AgendaTimelineLayout.java  Event duration and overlap layout
   AcademicCalendarStore.java Calendar persistence and validation
+  TimetableRepository.java   Local course and event persistence
+  TimetableBackup.java       Portable snapshot validation and restore preparation
+  data/storage/BackupFile.java   Backup integrity and optional password protection
+  DataManagementDialog.java  Backup, restore and export controls
+  TimetableExport.java       CSV and ICS course exports
+  TimetableImage.java        Selected week PNG export
   ModalCoordinator.java      Dialog ordering and recovery
   UiSemanticPalette.java    Theme surface, accent and error roles
   SecureStorage.java        Android Keystore + AES/GCM
@@ -143,11 +181,15 @@ The OPPO Sans file is proprietary, is roughly 21.7 MB, and is **not redistribute
 ## 已知边界 / Known limits
 
 - PDF parsing targets supported text-based timetable layouts; it does not perform OCR or promise universal school compatibility.
-- Spreadsheet and text imports expect one course per row; common Simplified Chinese, Traditional Chinese and English headers are supported. Legacy `.xls` files must be converted to XLSX or CSV.
-- Data stays local. There is no complete backup/restore or cross-device sync feature; keep original import files.
+- Spreadsheet and text imports support course lists and weekly grids with recognized day and period headers. Convert legacy `.xls` files to XLSX or CSV first.
+- To move data between devices, export a `.wwbk` file from Data management and review the summary before restoring. Restoring replaces the destination’s courses, events and settings. The app has no automatic cloud sync.
+- CSV, PNG and ICS exports contain courses only. Keep a full backup for personal events and app preferences.
 - Renamed and compatibility packages have separate data directories. They do not automatically migrate data or uninstall older packages.
-- The legacy helper `tools/verify-logic.ps1` also attempts a standalone `javac` check using compile stubs; those stubs are not a full Android SDK replacement. Prefer Gradle tasks for the complete application build.
 
-历史发布快照不代表当前源码。发行脚本使用显式清单复制文件；打包前应核对新增源码、文档和测试资源是否在清单覆盖范围内。本次更新不生成发行归档。
+## 发行归档 / Release archives
 
-Historical distribution snapshots are not the current source tree. The release packaging script uses an explicit file list; ensure new documentation and images are included before packaging. No release archive is generated as part of this documentation update.
+运行 `.\tools\package-release.ps1` 按 `app/build.gradle` 中的版本号生成源码包。本版输出为 `dist/week-weeks-v1.3.0-source.zip`。脚本使用显式清单，增加测试入口时需同时包含对应的构建脚本与测试清单。源码归档排除了本地字体、签名文件和私人课表。
+
+正式 APK 应使用不含本地字体的干净源码树构建。源码包过滤规则只作用于源码归档。发布前还需检查 APK 内容，并比对本版与上一版的签名证书。
+
+Build the official APK from a clean source tree without local fonts. The source archive exclusions apply only to that archive. Verify the APK contents and compare its signing certificate with the previous release before publishing.

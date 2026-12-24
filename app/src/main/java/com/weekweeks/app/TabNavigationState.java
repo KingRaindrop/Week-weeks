@@ -1,5 +1,7 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.ui.SwipeRelease;
+
 /** UI-thread confined, Android-free state for cyclic navigation between the three main pages. */
 final class TabNavigationState {
     static final int WEEK = 0, LIST = 1, MINE = 2;
@@ -64,14 +66,7 @@ final class TabNavigationState {
 
         // Layout may have changed since the last move; the new width is authoritative.
         updateOffset(offset, width);
-        float distance = Math.abs(offset);
-        boolean fast = Math.abs(velocityX) >= minFlingVelocity;
-        boolean sameDirection = offset != 0f && velocityX != 0f
-                && (offset < 0f) == (velocityX < 0f);
-        boolean reverseFling = fast && offset != 0f && !sameDirection;
-        commits = offset != 0f && !reverseFling
-                && (distance >= width * 0.25f
-                    || (fast && sameDirection && distance >= minFlingDistance));
+        commits = SwipeRelease.commits(offset, velocityX, width * 0.25f, minFlingVelocity, minFlingDistance);
         phase = Phase.SETTLING;
         return commits;
     }

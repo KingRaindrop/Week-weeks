@@ -364,7 +364,7 @@ public final class DisplayModeDeviceTest extends Instrumentation {
         check(field(current, "displayMode") == mode, "Activity display mode differs from saved choice");
         check(((List<?>) field(current, "courses")).size() == 1 && ((List<?>) field(current, "personalEvents")).size() == 2,
                 "Display filter changed original in-memory data");
-        PastelTimetableView view = timetable();
+        TimetableView view = timetable();
         List<?> courses = (List<?>) field(view, "entries"), events = (List<?>) field(view, "events");
         check(courses.size() == (mode.showsCourses() ? 1 : 0), "Incorrect rendered course subset in " + mode);
         check(events.size() == (mode.showsEvents() ? 1 : 0), "Incorrect rendered timetable event subset in " + mode);
@@ -411,7 +411,7 @@ public final class DisplayModeDeviceTest extends Instrumentation {
         } finally { removeMonitor(monitor); }
     }
 
-    private PastelTimetableView timetable() throws Exception { return (PastelTimetableView) field(current, "pastelTimetable"); }
+    private TimetableView timetable() throws Exception { return (TimetableView) field(current, "pastelTimetable"); }
     private AlertDialog modeDialog() throws Exception {
         AlertDialog dialog = modeDialogOrNull();
         check(dialog != null, "Display mode dialog missing");

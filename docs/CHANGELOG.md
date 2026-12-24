@@ -4,6 +4,19 @@
 
 ---
 
+## v1.3.0
+
+[下载 Week weeks 1.3.0 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.3.0/week-weeks-1.3.0.apk) · [GitHub Release 与 SHA-256 校验值](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.3.0) · `versionCode 16`
+
+- **备份和换机**　打开「设置 → 数据 → 数据管理」，将课程、调停课、个人日程及变更、提醒偏好和设置保存到 `.wwbk` 文件。可选密码加密。恢复前可以核对摘要，确认后才会替换本机数据并重建提醒。
+- **课表导出**　CSV 保存常规课程列表，PNG 展示所选周，ICS 供日历应用导入。图片和日历反映调停课，三种导出均不包含个人日程。
+- **切换周次**　在周视图或列表的周次标题上左滑看下一周，右滑看上一周，点按仍可选周。窄屏和大字号下会缩短星期名称，必要时一次显示三天或一天，横滑表格即可查看其他日期。
+- **导入和编辑**　预览会分别提示课程冲突、个人日程冲突、重复课程、超出学期和无法识别的记录。手动输入与导入共用简体中文、繁體中文和英文周次规则。超过 60 个字符的周次粘贴会整段拒绝并保留原文。
+- **日程和提醒**　支持在提示消失前撤销日程删除，改进重复日程变更后的提醒处理，减少启动时的重复刷新。文件导入结束后释放不再使用的读取权限。
+- **界面和维护**　统一「课程与日程」「我的日程」「学期设置」等名称。拆分文件导入、数据存储、设置和部分布局逻辑。
+
+Debug 和 Release 各通过 502 项单元测试，Lint 各 0 错误、1 项兼容性警告。MuMu Android 12 隔离测试通过 1,012 项手势检查，并验证了备份往返、错误密码、损坏文件、写入失败回滚和 200% 字号窄屏显示。
+
 ## v1.2.12
 
 源码和正式 APK 版本为 `1.2.12` / `versionCode 15`。下载：[Week weeks 1.2.12 APK](https://github.com/KingRaindrop/Week-weeks/releases/download/v1.2.12/week-weeks-1.2.12.apk) · [GitHub Release 页面](https://github.com/KingRaindrop/Week-weeks/releases/tag/v1.2.12)。

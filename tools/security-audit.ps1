@@ -77,7 +77,11 @@ if ($failures.Count -eq 0) {
     Assert-Contains "SecureStorage.java" $secureStorage 'AndroidKeyStore'
     Assert-Contains "SecureStorage.java" $secureStorage 'KeyGenParameterSpec'
     Assert-Contains "SecureStorage.java" $secureStorage 'setRandomizedEncryptionRequired\(true\)'
-    Assert-Contains "MainActivity.java" $activity 'new SecureStorage\('
+    $repository = Get-Content -LiteralPath (Join-Path $root "app/src/main/java/com/weekweeks/app/TimetableRepository.java") -Raw -Encoding UTF8
+    $document = Get-Content -LiteralPath (Join-Path $root "app/src/main/java/com/weekweeks/app/importer/TimetableDocument.java") -Raw -Encoding UTF8
+    Assert-Contains "TimetableRepository.java" $repository 'new SecureStorage\('
+    Assert-Contains "TimetableRepository.java" $repository 'STORAGE\.encrypt'
+    Assert-Contains "TimetableDocument.java" $document 'releasePersistableUriPermission'
     Assert-Contains "MainActivity.java" $activity 'courses_encrypted_v2'
     Assert-Contains "MainActivity.java" $activity 'SafePreferences\.commit\('
     $safePreferences = Get-Content -LiteralPath (Join-Path $root "app/src/main/java/com/weekweeks/app/SafePreferences.java") -Raw -Encoding UTF8
@@ -85,8 +89,8 @@ if ($failures.Count -eq 0) {
     Assert-Contains "MainActivity.java" $activity 'storageLocked'
     Assert-Contains "MainActivity.java" $activity 'InputFilter\.LengthFilter'
     Assert-Contains "MainActivity.java" $activity 'MAX_COURSES'
-    Assert-Contains "MainActivity.java" $activity 'ACTION_OPEN_DOCUMENT'
-    Assert-Contains "MainActivity.java" $activity 'MAX_PDF_BYTES'
+    Assert-Contains "TimetableDocument.java" $document 'ACTION_OPEN_DOCUMENT'
+    Assert-Contains "TimetableDocument.java" $document 'MAX_IMPORT_FILE_BYTES'
     # 在线校历导入已移除：不允许再出现任何联网代码
     Assert-NotContains "MainActivity.java" $activity 'HttpURLConnection|java\.net\.URL|importAcademicCalendarOnline|fetchAcademicCalendar'
     Assert-Contains "MainActivity.java" $activity 'TimetableFileParser\.parse'
@@ -99,7 +103,7 @@ if ($failures.Count -eq 0) {
     Assert-Contains "XlsxTimetableParser.java" $xlsxParser 'StringReader\(raw\)'
     Assert-Contains "XlsxTimetableParser.java" $xlsxParser 'external-general-entities", false'
     Assert-Contains "XlsxTimetableParser.java" $xlsxParser 'external-parameter-entities", false'
-    Assert-Contains "MainActivity.java" $activity 'readWithLimit'
+    Assert-Contains "TimetableDocument.java" $document 'readWithLimit'
     Assert-NotContains "MainActivity.java" $activity 'putString\(COURSES_KEY[^;]*?\.apply\(\)'
     Assert-NotContains "MainActivity.java" $activity 'putString\(COURSES_KEY,\s*array\.toString\(\)\)'
     Assert-Contains "app/build.gradle" $appBuild 'minifyEnabled\s+true'

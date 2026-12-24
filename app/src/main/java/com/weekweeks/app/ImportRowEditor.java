@@ -19,13 +19,15 @@ final class ImportRowEditor {
     private final Context context;
     private final SettingsDialogStyle style;
     private final LinearLayout fields;
-    private final PdfCourseParser.ParsedCourse draft;
+    private final ParsedCourse draft;
     private final int limit;
-    private final EditText name, weeks, room, teacher;
+    private final EditText name, room, teacher;
+    private final WeekInputField weeks;
+    private final String storedWeeks, displayedWeeks;
     private final Spinner day, first, last;
     final AlertDialog dialog;
 
-    ImportRowEditor(Context context, PdfCourseParser.ParsedCourse draft, int maxPeriods, int limit, Choices choices) {
+    ImportRowEditor(Context context, ParsedCourse draft, int maxPeriods, int limit, Choices choices) {
         this.context = context;
         this.draft = draft;
         this.limit = limit;
@@ -42,7 +44,14 @@ final class ImportRowEditor {
         select(day, R.string.main_label_day, draft.day);
         select(first, R.string.main_label_start_period, draft.period - 1);
         select(last, R.string.main_label_end_period, draft.endPeriod - 1);
-        weeks = input(R.string.main_label_weeks, "weeks", draft.weeks);
+        storedWeeks = draft.weeks;
+        displayedWeeks = TimetableRules.displayWeeks(storedWeeks);
+        weeks = new WeekInputField(context, limit);
+        style.field(weeks);
+        weeks.setTag("import:edit:weeks");
+        weeks.setInitialWeeks(displayedWeeks);
+        observe(weeks);
+        add(R.string.main_label_weeks, weeks);
         fields.addView(style.caption(context.getString(R.string.sheet_weeks_hint)));
         room = input(R.string.main_label_room, "room", draft.room);
         teacher = input(R.string.main_label_teacher, "teacher", draft.teacher);
@@ -71,6 +80,12 @@ final class ImportRowEditor {
             Toast.makeText(context, context.getString(R.string.sheet_paste_too_long, limit), Toast.LENGTH_LONG).show();
             return dest.subSequence(from, to);
         }});
+        observe(field);
+        add(title, field);
+        return field;
+    }
+
+    private void observe(EditText field) {
         field.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -81,8 +96,6 @@ final class ImportRowEditor {
                 else if (field == teacher) draft.teacher = value.toString();
             }
         });
-        add(title, field);
-        return field;
     }
 
     private void select(Spinner spinner, int title, int value) {
@@ -114,14 +127,17 @@ final class ImportRowEditor {
             last.requestFocus();
             return false;
         }
-        TimetableRules.WeekParseResult parsed = TimetableRules.parseWeeks(weeks.getText().toString().trim());
+        String normalized = weeks.normalizedWeeks();
+        if (normalized == null) return false;
+        TimetableRules.WeekParseResult parsed = TimetableRules.parseWeeks(normalized);
         if (!parsed.valid) {
             weeks.setError(parsed.error);
             weeks.requestFocus();
             return false;
         }
         draft.name = name.getText().toString().trim();
-        draft.weeks = weeks.getText().toString().trim();
+        draft.weeks = displayedWeeks.contentEquals(weeks.getText()) && storedWeeks != null
+                && storedWeeks.length() <= limit ? storedWeeks : normalized;
         draft.room = room.getText().toString().trim();
         draft.teacher = teacher.getText().toString().trim();
         return true;

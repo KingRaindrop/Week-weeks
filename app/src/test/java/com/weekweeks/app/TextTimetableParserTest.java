@@ -11,7 +11,7 @@ public class TextTimetableParserTest {
         TextTimetableParser.Result result = TextTimetableParser.parse(TextTimetableParser.EXAMPLE, 10, 200);
         assertTrue(result.errors.toString(), result.errors.isEmpty());
         assertEquals(5, result.courses.size());
-        PdfCourseParser.ParsedCourse first = result.courses.get(0);
+        ParsedCourse first = result.courses.get(0);
         assertEquals("高等数学", first.name);
         assertEquals(0, first.day);
         assertEquals(1, first.period);
@@ -19,7 +19,7 @@ public class TextTimetableParserTest {
         assertEquals("1-16周", first.weeks);
         assertEquals("教学楼A101", first.room);
         assertEquals("张老师", first.teacher);
-        PdfCourseParser.ParsedCourse pe = result.courses.get(3);
+        ParsedCourse pe = result.courses.get(3);
         assertEquals("", pe.weeks);
         assertEquals("", pe.teacher);
         assertEquals(9, result.courses.get(4).period);
@@ -93,7 +93,7 @@ public class TextTimetableParserTest {
         TextTimetableParser.Result result = TextTimetableParser.parse(text, 10, 200);
         assertTrue(result.errors.toString(), result.errors.isEmpty());
         assertEquals(1, result.courses.size());
-        PdfCourseParser.ParsedCourse course = result.courses.get(0);
+        ParsedCourse course = result.courses.get(0);
         assertEquals("Data, \"Science\"", course.name);
         assertEquals("1-2周,4-12周", course.weeks);
         assertEquals("A,101", course.room);
@@ -133,7 +133,7 @@ public class TextTimetableParserTest {
                 "Teacher\tWeeks\tDay of week\tCourse Name\tLocation\tPeriods\n"
                 + "\"Smith, Jane\"\t1-16\tThurs.\tMath | Logic\tA|101\t3-4", 10, 200);
         assertTrue(result.errors.toString(), result.errors.isEmpty());
-        PdfCourseParser.ParsedCourse course = result.courses.get(0);
+        ParsedCourse course = result.courses.get(0);
         assertEquals("Math | Logic", course.name);
         assertEquals("A|101", course.room);
         assertEquals(3, course.day);
@@ -146,7 +146,7 @@ public class TextTimetableParserTest {
                 "節次,任課教師,星期幾,課程名稱,上課週次,上課地點\n"
                 + "第1-2節,陳老師,禮拜二,數學,1-16週單週,A101", 10, 200);
         assertTrue(result.errors.toString(), result.errors.isEmpty());
-        PdfCourseParser.ParsedCourse course = result.courses.get(0);
+        ParsedCourse course = result.courses.get(0);
         assertEquals("數學", course.name);
         assertEquals(1, course.day);
         assertEquals("1-16周单周", course.weeks);
@@ -360,6 +360,105 @@ public class TextTimetableParserTest {
         assertTrue(result.errors.toString(), result.errors.isEmpty());
         assertEquals("A|B|C", result.courses.get(0).room);
         assertEquals("Smith, Jane", result.courses.get(0).teacher);
+    }
+
+    @Test
+    public void headerlessSemicolonWeekListIsNotANumericWeekdayAndPeriod() {
+        for (String prefix : new String[]{"", "课程名;星期;节次;上课周\n", "sep=;\n"}) {
+            TextTimetableParser.Result result = TextTimetableParser.parse(prefix + "数学;周一;1-2;1,3,5", 10, 200);
+            assertTrue(result.errors.toString(), result.errors.isEmpty());
+            assertEquals(1, result.courses.size());
+            ParsedCourse course = result.courses.get(0);
+            assertEquals("数学", course.name);
+            assertEquals(0, course.day);
+            assertEquals(1, course.period);
+            assertEquals(2, course.endPeriod);
+            assertEquals("1,3,5", course.weeks);
+        }
+    }
+
+    @Test
+    public void allRowsCanHaveAmbiguousNumericWeekListsInEitherDialect() {
+        for (String text : new String[]{"数学;1;1-2;1,3,5,7,9\n物理;周五;4-5;2,4,6",
+                "数学,1,1-2,1;3;5;7;9\n物理,周五,4-5,2;4;6"}) {
+            TextTimetableParser.Result result = TextTimetableParser.parse(text, 10, 200);
+            assertTrue(result.errors.toString(), result.errors.isEmpty());
+            assertEquals(2, result.courses.size());
+            assertEquals("数学", result.courses.get(0).name);
+            assertEquals("1,3,5,7,9", result.courses.get(0).weeks.replace(';', ','));
+            assertEquals("物理", result.courses.get(1).name);
+            assertEquals(4, result.courses.get(1).day);
+            assertEquals(4, result.courses.get(1).period);
+            assertEquals("2,4,6", result.courses.get(1).weeks.replace(';', ','));
+        }
+    }
+
+    @Test
+    public void laterRowsDisambiguateTheFirstWithoutSplittingQuotedRecords() {
+        String first = "\ufeff# export\r\n数学;周一;1-2;1,3,5\n\n# note\n数学;周一;3;2,4,6\n";
+        TextTimetableParser.Result semicolon = TextTimetableParser.parse(first + "\"Art,\nLogic\";Tue;7", 10, 200);
+        assertTrue(semicolon.errors.toString(), semicolon.errors.isEmpty());
+        assertEquals("数学", semicolon.courses.get(0).name);
+        assertEquals("Art,\nLogic", semicolon.courses.get(2).name);
+        TextTimetableParser.Result comma = TextTimetableParser.parse(first + "\"Art;\nLogic\",Tue,7", 10, 200);
+        assertTrue(comma.errors.toString(), comma.errors.isEmpty());
+        assertEquals("数学;周一;1-2;1", comma.courses.get(0).name);
+        assertEquals("Art;\nLogic", comma.courses.get(2).name);
+        TextTimetableParser.Result room = TextTimetableParser.parse(first + "Art,Tue,7,1-16,A;B;C", 10, 200);
+        assertTrue(room.errors.toString(), room.errors.isEmpty());
+        assertEquals("A;B;C", room.courses.get(2).room);
+    }
+
+    @Test
+    public void declaredAndQuotedCommaNamesAndLegacyRowsRemainLiteral() {
+        for (String text : new String[]{"sep=,\n数学;周一;1-2;1,3,5", "Course,Day,Periods\n数学;周一;1-2;1,3,5",
+                "\"数学;周一;1-2;1\",3,5"}) {
+            TextTimetableParser.Result result = TextTimetableParser.parse(text, 10, 200);
+            assertTrue(result.errors.toString(), result.errors.isEmpty());
+            assertEquals("数学;周一;1-2;1", result.courses.get(0).name);
+            assertEquals(2, result.courses.get(0).day);
+            assertEquals(5, result.courses.get(0).period);
+        }
+        for (String separator : new String[]{"|", "｜", "\t"}) {
+            String name = "Math;Mon;1;1,3,5";
+            TextTimetableParser.Result result = TextTimetableParser.parse(
+                    name + separator + "Sun" + separator + "6" + separator + "1,3,5", 10, 200);
+            assertTrue(result.errors.toString(), result.errors.isEmpty());
+            assertEquals(name, result.courses.get(0).name);
+            assertEquals(6, result.courses.get(0).day);
+        }
+    }
+
+    @Test
+    public void conflictingWeekListEvidenceRequiresExplicitSeparator() {
+        String rows = "数学;周一;1-2;1,3,5\nPhysics,Fri,2,1;3;5";
+        TextTimetableParser.Result result = TextTimetableParser.parse(rows, 10, 200);
+        assertTrue(result.courses.isEmpty());
+        assertEquals(1, result.errors.size());
+        assertTrue(result.errors.get(0).contains("sep=;"));
+        assertTrue(result.errors.get(0).contains("sep=,"));
+        for (String declaration : new String[]{"sep=;\n", "sep=,\n"}) {
+            TextTimetableParser.Result forced = TextTimetableParser.parse(declaration + rows, 10, 200);
+            assertTrue(forced.errors.toString(), forced.errors.isEmpty());
+            assertEquals(2, forced.courses.size());
+        }
+    }
+
+    @Test
+    public void semicolonWeekListsCannotHideValidationErrorsOrCapacity() {
+        TextTimetableParser.Result invalid = TextTimetableParser.parse(
+                "# note\nA;Mon;11;1,3,5\nB;Tue;2;2,4,6\nC;BadDay;3;1,3,5\nD;Sun;1;31,3,5", 10, 200);
+        assertEquals(1, invalid.courses.size());
+        assertEquals("B", invalid.courses.get(0).name);
+        assertEquals(3, invalid.errors.size());
+        assertTrue(invalid.errors.toString(), invalid.errors.get(0).startsWith("第 2 行"));
+        assertTrue(invalid.errors.toString(), invalid.errors.get(1).startsWith("第 4 行"));
+        assertTrue(invalid.errors.toString(), invalid.errors.get(2).startsWith("第 5 行"));
+        assertTrue(TextTimetableParser.parse("D;Sun;1;31,3,5", 10, 200).courses.isEmpty());
+        TextTimetableParser.Result capped = TextTimetableParser.parse("A;Mon;1;1,3,5\nB;Tue;2;2,4,6", 10, 1);
+        assertEquals(1, capped.courses.size());
+        assertEquals("A", capped.courses.get(0).name);
+        assertTrue(capped.errors.toString(), capped.errors.get(0).contains("上限"));
     }
 
     @Test

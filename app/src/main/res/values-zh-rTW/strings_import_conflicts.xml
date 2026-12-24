@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_checks">%1$s · %2$s\n超出學期 %3$d 門 · 無法辨識 %4$d 筆</string>
+    <string name="import_checks_no_calendar">課程可能衝突 %1$d 組 · 無法辨識 %2$d 筆\n%3$s</string>
+    <string name="import_event_count">個人日程衝突 %1$d 處</string>
+    <string name="import_events_unreadable">個人日程讀取失敗，未檢查日程衝突</string>
+    <string name="import_events_pending_periods">補充節次時間後可檢查日程衝突</string>
+    <string name="import_events_partial">個人日程衝突 %1$d 處，另有 %2$d 門課待補充節次後檢查</string>
+    <string name="import_events_kept">匯入課程會保留原有個人日程。</string>
+    <string name="import_event_detail">個人日程衝突 %1$d 處，首次發生於 %2$s</string>
+</resources>

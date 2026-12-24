@@ -1,5 +1,8 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.ui.settings.AdaptiveSettingsPanel;
+import com.weekweeks.app.ui.settings.SettingsPanelBounds;
+
 import org.junit.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,7 +37,7 @@ public class SettingsAndBackFlowTest {
 
     @Test public void settingsUsesSafeWindowBoundsAndOnlyBodyScrolls() throws Exception {
         String activity = source("java/com/weekweeks/app/MainActivity.java");
-        String settings = activity.substring(activity.indexOf("private void showSettingsDialogV2()"),
+        String settings = activity.substring(activity.indexOf("private void showSettingsDialog()"),
                 activity.indexOf("private void confirmRandomizeCourseColors()"));
         assertTrue(settings.contains("new AdaptiveSettingsPanel(this)"));
         assertTrue(settings.contains("Type.systemBars()"));

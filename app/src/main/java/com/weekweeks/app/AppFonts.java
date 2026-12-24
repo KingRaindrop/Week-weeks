@@ -1,5 +1,7 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.theme.FontSizeRules;
+
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Typeface;

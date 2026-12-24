@@ -1,3 +1,5 @@
+param([switch]$Offline)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -21,23 +23,17 @@ $env:JAVA_HOME = $javaHome
 $env:ANDROID_HOME = $androidHome
 $env:ANDROID_SDK_ROOT = $androidHome
 $env:GRADLE_USER_HOME = $gradleUserHome
+# Compile against the actual AndroidX, Material, BuildConfig and R classes for each variant.
+# The old handwritten stubs do not include the views and resources used by the current UI.
+$gradleArgs = @("--no-daemon", "testDebugUnitTest", "testReleaseUnitTest",
+                "compileDebugJavaWithJavac", "compileReleaseJavaWithJavac", "compilePastelJavaWithJavac")
+if ($Offline) { $gradleArgs += "--offline" }
 Push-Location $root
 try {
-    & $wrapper --no-daemon testDebugUnitTest
-    if ($LASTEXITCODE -ne 0) { throw "Unit tests failed with exit code: $LASTEXITCODE" }
+    & $wrapper @gradleArgs
+    if ($LASTEXITCODE -ne 0) { throw "Unit tests or Android compilation failed with exit code: $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
 
-$androidOut = Join-Path $root "build\android-java-check"
-New-Item -ItemType Directory -Force -Path $androidOut | Out-Null
-
-$sources = Get-ChildItem -LiteralPath (Join-Path $root "app\src\main\java") -Recurse -Filter *.java |
-    Select-Object -ExpandProperty FullName
-$stubs = Get-ChildItem -LiteralPath (Join-Path $root "tools\compile-stubs") -Recurse -Filter *.java |
-    Select-Object -ExpandProperty FullName
-
-& $javac -encoding UTF-8 --release 17 -cp $androidJar -d $androidOut @sources @stubs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host "Android Java compile check passed." -ForegroundColor Green
+Write-Host "Unit tests and Android Java compilation passed." -ForegroundColor Green

@@ -14,7 +14,7 @@ public class CourseCompletionFlowTest {
         return Files.readString(path, StandardCharsets.UTF_8);
     }
     @Test public void bothViewsUseIndependentBackgroundAndSecondaryInk() throws Exception {
-        String s = read("java/com/weekweeks/app/PastelTimetableView.java");
+        String s = read("java/com/weekweeks/app/TimetableView.java");
         assertTrue(s.contains("card.setBackground(courseBackground(entry, 15))"));
         assertTrue(s.contains("card.setBackground(courseBackground(entry, 10))"));
         assertTrue(s.contains("CoursePalette.finishedSecondaryInk(courseColor(entry), dark)"));
@@ -22,7 +22,7 @@ public class CourseCompletionFlowTest {
         assertFalse(s.contains("card.setAlpha("));
     }
     @Test public void compactCardsReserveIconAndLargerCardsReserveFooter() throws Exception {
-        String s = read("java/com/weekweeks/app/PastelTimetableView.java");
+        String s = read("java/com/weekweeks/app/TimetableView.java");
         assertTrue(s.contains("boolean compactFinished = finished && end == entry.start"));
         assertTrue(s.contains("titleRow.addView(finishedBadge(entry, true)"));
         assertTrue(s.contains("finished && !compactFinished ? 28 : 0"));
@@ -32,7 +32,7 @@ public class CourseCompletionFlowTest {
         assertTrue(s.contains("card.setOnLongClickListener(v -> { editCourse(v, entry); return true; })"));
     }
     @Test public void compactRoomNeverConsumesTwoLines() throws Exception {
-        String s = read("java/com/weekweeks/app/PastelTimetableView.java");
+        String s = read("java/com/weekweeks/app/TimetableView.java");
         assertTrue(s.contains("room.setMaxLines(end == entry.start ? 1 : 2)"));
         assertTrue(s.contains("CourseColumn card = new CourseColumn()"));
         assertTrue(s.contains("card.title = name"));

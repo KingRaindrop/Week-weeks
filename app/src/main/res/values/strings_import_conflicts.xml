@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_checks">%1$s · %2$s\n超出学期 %3$d 门 · 无法识别 %4$d 条</string>
+    <string name="import_checks_no_calendar">课程可能冲突 %1$d 组 · 无法识别 %2$d 条\n%3$s</string>
+    <string name="import_event_count">个人日程冲突 %1$d 处</string>
+    <string name="import_events_unreadable">个人日程读取失败，未检查日程冲突</string>
+    <string name="import_events_pending_periods">补充节次时间后可检查日程冲突</string>
+    <string name="import_events_partial">个人日程冲突 %1$d 处，另有 %2$d 门课待补充节次后检查</string>
+    <string name="import_events_kept">导入课程会保留原有个人日程。</string>
+    <string name="import_event_detail">个人日程冲突 %1$d 处，首次发生在 %2$s</string>
+</resources>

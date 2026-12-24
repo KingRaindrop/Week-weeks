@@ -56,11 +56,11 @@ public final class InteractionAuditDeviceTest extends Instrumentation {
         course.id = 991810L; course.name = "Audit unsaved guard"; course.day = 0;
         course.period = 1; course.endPeriod = 1; course.weeks = "1-16";
         course.room = "A|B"; course.teacher = "C"; course.color = 0xFF446FA6;
-        PastelCourseSheet[] sheet = new PastelCourseSheet[1];
+        CourseBottomSheet[] sheet = new CourseBottomSheet[1];
         CountDownLatch closed = new CountDownLatch(1);
         ui(() -> {
             call(current, "showPastelCourseEditor", new Class<?>[]{Course.class,int.class,int.class}, course,0,1);
-            sheet[0] = (PastelCourseSheet) field(current,"activeCourseEditor");
+            sheet[0] = (CourseBottomSheet) field(current,"activeCourseEditor");
             check(sheet[0] != null && sheet[0].isShowing(), "Course editor did not open");
             Runnable previous = sheet[0].onDismissed;
             sheet[0].onDismissed = () -> { if (previous != null) previous.run(); closed.countDown(); };
@@ -75,7 +75,7 @@ public final class InteractionAuditDeviceTest extends Instrumentation {
         status("CONFIRMED course room A|B / teacher C -> room A / teacher B|C: cancel closes without discard confirmation");
         ui(() -> {
             call(current, "showPastelCourseEditor", new Class<?>[]{Course.class,int.class,int.class}, course,0,1);
-            PastelCourseSheet control = (PastelCourseSheet)field(current,"activeCourseEditor");
+            CourseBottomSheet control = (CourseBottomSheet)field(current,"activeCourseEditor");
             ((EditText[])field(control,"activeCourseInputs"))[2].setText("ordinary changed room");
             ((BottomSheetDialog)field(control,"mainDialog")).cancel();
             check(control.isShowing() && field(control,"confirmation") != null, "Ordinary dirty control failed");
@@ -119,7 +119,7 @@ public final class InteractionAuditDeviceTest extends Instrumentation {
         int[] original = new int[3];
         ui(() -> {
             call(current,"showPersonalEventEditor",new Class<?>[]{PersonalEvent.class},(Object)null);
-            PastelCourseSheet sheet = (PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet)field(current,"activeEventEditor");
             check(sheet != null,"Event editor absent");
             ((EditText[])field(sheet,"activeEventInputs"))[0].setText("Date picker audit draft");
             PersonalEvent draft = (PersonalEvent)field(sheet,"activeEventDraft");
@@ -138,7 +138,7 @@ public final class InteractionAuditDeviceTest extends Instrumentation {
         });
         recreate();
         ui(() -> {
-            PastelCourseSheet restored = (PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet restored = (CourseBottomSheet)field(current,"activeEventEditor");
             check(restored!=null && restored.isShowing(),"Parent event draft not restored");
             check("Date picker audit draft".contentEquals(((EditText[])field(restored,"activeEventInputs"))[0].getText()),"Event text lost");
             check(activeDatePicker()==null,"Date picker unexpectedly restored");

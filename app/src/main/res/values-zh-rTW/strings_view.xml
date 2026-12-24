@@ -13,7 +13,7 @@
     <string name="view_empty_default">還沒有課程，長按空白格新增</string>
     <string name="view_title_timetable">課程表</string>
     <string name="view_title_agenda">日程表</string>
-    <string name="view_title_combined">課日程表</string>
+    <string name="view_title_combined">課程與日程</string>
     <string name="view_title_cycle_desc">目前：%1$s。切換至%2$s</string>
     <string name="view_import_timetable">匯入課表</string>
     <string name="view_switch_light">切換到淺色模式</string>
@@ -34,9 +34,9 @@
     <string name="view_next_week">下一週</string>
     <string name="view_this_week">本週</string>
     <string name="view_this_week_short">本週</string>
-    <string name="view_pick_week_desc">選擇日期查看所在週，支援學期外日程</string>
+    <string name="view_pick_week_desc">%1$s。點按選週，向左滑看下一週，向右滑看上一週。</string>
     <string name="view_back_to_this_week">回到本週</string>
-    <string name="view_tab_mine">我的</string>
+    <string name="view_tab_mine">我的日程</string>
     <string name="view_teaching_week">教學週</string>
     <string name="view_untitled_course">未命名課程</string>
     <string name="view_untitled_event">未命名日程</string>
@@ -55,7 +55,6 @@
     <string name="view_spoken_pair">%1$s%2$s</string>
     <string name="view_open_settings">前往設定</string>
     <string name="view_add_course">新增課程</string>
-    <string name="view_finished">已上完</string>
     <string name="view_add_event_button">＋ 新增日程</string>
     <string name="view_add_event">新增日程</string>
     <string name="view_event_badge">日程</string>
@@ -71,8 +70,6 @@
     <string name="view_toast_storage">儲存空間暫時無法使用，請在設定中檢查</string>
     <string name="view_time_unset">時間待設定</string>
     <string name="view_now_clock">現在 %1$02d:%2$02d</string>
-    <string name="view_discard_title">捨棄未儲存的修改？</string>
-    <string name="view_discard_message">課程修改尚未儲存，離開後將捨棄本次修改。</string>
     <string name="view_reminder_default_event">日程</string>
     <string name="view_reminder_default_course">下一節課</string>
     <string name="view_reminder_title_event">日程提醒</string>

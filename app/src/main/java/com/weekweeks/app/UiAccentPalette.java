@@ -49,9 +49,9 @@ final class UiAccentPalette {
 
     private UiAccentPalette() { }
 
-    /** Display name in the current {@link UiLang}; {@link #NAMES} stays Simplified. */
+    /** Display name in the current {@link UiLanguage}; {@link #NAMES} stays Simplified. */
     static String name(int index) {
         if (index < 0 || index >= NAMES.length) return "";
-        return UiLang.t(NAMES[index], NAMES_HANT[index], NAMES_EN[index]);
+        return UiLanguage.t(NAMES[index], NAMES_HANT[index], NAMES_EN[index]);
     }
 }

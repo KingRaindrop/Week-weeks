@@ -42,27 +42,27 @@ final class Course implements CourseColorRules.Item, ImportPlanner.Item {
 
     String periodLabel() {
         if (endPeriod > period) {
-            return UiLang.t("第" + period + "-" + endPeriod + "节", "第" + period + "-" + endPeriod + "節",
+            return UiLanguage.t("第" + period + "-" + endPeriod + "节", "第" + period + "-" + endPeriod + "節",
                     "Periods " + period + "–" + endPeriod);
         }
-        return UiLang.t("第" + period + "节", "第" + period + "節", "Period " + period);
+        return UiLanguage.t("第" + period + "节", "第" + period + "節", "Period " + period);
     }
 
     String periodBadgeText() {
         if (endPeriod > period) {
-            return UiLang.t("第\n" + period + "-" + endPeriod + "\n节", "第\n" + period + "-" + endPeriod + "\n節",
+            return UiLanguage.t("第\n" + period + "-" + endPeriod + "\n节", "第\n" + period + "-" + endPeriod + "\n節",
                     "Periods\n" + period + "–" + endPeriod);
         }
-        return UiLang.t("第\n" + period + "\n节", "第\n" + period + "\n節", "Period\n" + period);
+        return UiLanguage.t("第\n" + period + "\n节", "第\n" + period + "\n節", "Period\n" + period);
     }
 
     String secondaryText() {
         List<String> parts = new ArrayList<>();
         if (invalidWeeks) {
-            parts.add(UiLang.t("⚠ 上课周格式需修正", "⚠ 上課週格式需修正", "⚠ Weeks need fixing"));
+            parts.add(UiLanguage.t("⚠ 上课周格式需修正", "⚠ 上課週格式需修正", "⚠ Weeks need fixing"));
         }
         if (weeks != null && !weeks.isEmpty()) {
-            parts.add(weeks);
+            parts.add(TimetableRules.displayWeeks(weeks));
         }
         if (room != null && !room.isEmpty()) {
             parts.add(room);
@@ -70,7 +70,7 @@ final class Course implements CourseColorRules.Item, ImportPlanner.Item {
         if (teacher != null && !teacher.isEmpty()) {
             parts.add(teacher);
         }
-        return parts.isEmpty() ? UiLang.t("暂无上课周、地点和老师信息", "暫無上課週、地點和老師資訊", "No weeks, location or teacher") : join(parts, " · ");
+        return parts.isEmpty() ? UiLanguage.t("暂无上课周、地点和老师信息", "暫無上課週、地點和老師資訊", "No weeks, location or teacher") : join(parts, " · ");
     }
 
     Course copy() {

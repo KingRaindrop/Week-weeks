@@ -143,7 +143,7 @@ public final class RoundTwoDeviceTest extends Instrumentation {
                 check(SafePreferences.commit(prefs,
                         new PreferenceTransaction().put("notifications_enabled", initiallyEnabled)),
                         "Could not prepare test reminder preference");
-                ui(() -> invoke("showSettingsDialogV2"));
+                ui(() -> invoke("showSettingsDialog"));
                 settle();
                 ui(() -> {
                     View overlay = (View) field(current, "settingsOverlay");
@@ -264,7 +264,7 @@ public final class RoundTwoDeviceTest extends Instrumentation {
         ui(() -> {
             Method open = MainActivity.class.getDeclaredMethod("openPastelCourseEditor", Course.class, int.class, int.class);
             open.setAccessible(true); open.invoke(current, null, 0, 1);
-            PastelCourseSheet sheet = (PastelCourseSheet) field(current, "activeCourseEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet) field(current, "activeCourseEditor");
             check(sheet != null && sheet.isShowing(), "Course editor failed to open");
             android.widget.EditText[] inputs = (android.widget.EditText[]) field(sheet, "activeCourseInputs");
             inputs[0].setText("Audit unsaved rotation");
@@ -273,7 +273,7 @@ public final class RoundTwoDeviceTest extends Instrumentation {
         });
         rebuild(true, null);
         ui(() -> {
-            PastelCourseSheet sheet = (PastelCourseSheet) field(current, "activeCourseEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet) field(current, "activeCourseEditor");
             check(sheet != null && sheet.isShowing(), "Course editor failed to restore through Activity");
             Dialog confirmation = (Dialog) field(sheet, "confirmation");
             check(confirmation != null && confirmation.isShowing(), "Discard prompt was lost on actual rotation");
@@ -284,7 +284,7 @@ public final class RoundTwoDeviceTest extends Instrumentation {
         settle();
         rebuild(false, null);
         ui(() -> {
-            PastelCourseSheet sheet = (PastelCourseSheet) field(current, "activeCourseEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet) field(current, "activeCourseEditor");
             check(sheet != null && sheet.isShowing(), "Declining discard lost the editor");
             check(field(sheet, "confirmation") == null, "Declined discard prompt reappeared after recreation");
             sheet.dismissForDestroy();

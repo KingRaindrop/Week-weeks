@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timetable_layout_week">Week view</string>
+    <string name="timetable_layout_list">List</string>
+    <string name="timetable_mode_courses">Courses</string>
+    <string name="timetable_mode_agenda">Events</string>
+    <string name="timetable_mode_combined">Courses and events</string>
+    <string name="timetable_content_mode">Content: %1$s</string>
+    <string name="timetable_group_count_many">99+</string>
+</resources>

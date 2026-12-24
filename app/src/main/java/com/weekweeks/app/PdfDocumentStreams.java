@@ -310,7 +310,7 @@ final class PdfDocumentStreams {
     private static byte[] string(Object value) throws ImportException { if (!(value instanceof byte[])) throw invalid("expected PDF string"); return (byte[]) value; }
     @SuppressWarnings("unchecked") private static Map<String, Object> dict(Object value) { return value instanceof Map ? (Map<String, Object>) value : Collections.emptyMap(); }
     private static boolean isName(Object value, String name) { return value instanceof Name && name.equals(((Name) value).value); }
-    static ImportException invalid(String detail) { return new ImportException(UiLang.t("PDF 结构暂不支持或已损坏: ", "PDF 結構暫不支援或已損壞: ", "Unsupported or damaged PDF: ") + detail); }
+    static ImportException invalid(String detail) { return new ImportException(UiLanguage.t("PDF 结构暂不支持或已损坏: ", "PDF 結構暫不支援或已損壞: ", "Unsupported or damaged PDF: ") + detail); }
 
     /** Lexer shared by object dictionaries, CMaps and text operators; strings are never operators. */
     static final class Scanner {

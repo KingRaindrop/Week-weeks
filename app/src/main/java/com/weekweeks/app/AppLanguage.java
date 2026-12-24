@@ -37,14 +37,14 @@ final class AppLanguage {
         return null;
     }
 
-    /** Applies the saved choice to {@code config}; no-op in system mode. Also syncs {@link UiLang}. */
+    /** Applies the saved choice to {@code config}; no-op in system mode. Also syncs {@link UiLanguage}. */
     static void applyTo(Configuration config, Context base) {
         Locale locale = locale(current(base));
         if (locale == null) {
-            UiLang.set(UiLang.fromLocale(primaryLocale(config)));
+            UiLanguage.set(UiLanguage.fromLocale(primaryLocale(config)));
             return;
         }
-        UiLang.set(UiLang.fromLocale(locale));
+        UiLanguage.set(UiLanguage.fromLocale(locale));
         if (Build.VERSION.SDK_INT >= 24) {
             config.setLocales(new LocaleList(locale));
         } else {

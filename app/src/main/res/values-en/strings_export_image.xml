@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_image_too_large">This timetable is too large to render on this device.</string>
+    <string name="export_image_write_error">Could not write the timetable image. Check the save location.</string>
+</resources>

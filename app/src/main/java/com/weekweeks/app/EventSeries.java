@@ -25,6 +25,28 @@ final class EventSeries {
         item.repeat=ONCE; item.weekdays=0; item.until=0;
         return item;
     }
+
+    /** Stage a deletion without mutating the live data. A stale occurrence must never remove its series. */
+    static List<PersonalEvent> afterDeletion(List<PersonalEvent> saved, PersonalEvent target) {
+        for (int i = 0; i < saved.size(); i++) {
+            PersonalEvent series = saved.get(i);
+            if (series.id != target.id) continue;
+            List<PersonalEvent> next = new ArrayList<>(saved);
+            if (target.sourceDate == 0) {
+                if (series.repeat != target.repeat) return null;
+                next.remove(i);
+            } else {
+                if (series.repeat == ONCE || occurrence(series, target.sourceDate) == null) return null;
+                // A moved occurrence may share its displayed date with another occurrence.
+                PersonalEvent updated = series.copy();
+                updated.changes.put(target.sourceDate, null);
+                next.set(i, updated);
+            }
+            return next;
+        }
+        return null;
+    }
+
     static List<PersonalEvent> between(PersonalEvent e,int from,int to) {
         List<PersonalEvent> result=new ArrayList<>();
         if(e.repeat==ONCE) { int date=ScheduleDay.of(e); if(date>=from && date<=to) result.add(e); return result; }
@@ -125,10 +147,10 @@ final class EventSeries {
 
     static String validate(PersonalEvent e) {
         if(e.repeat<0 || e.repeat>WEEKLY || e.weekdays<0 || e.weekdays>127 || (e.repeat==WEEKLY && e.weekdays==0))
-            return UiLang.t("请选择重复的星期", "請選擇重複的星期", "Select at least one weekday");
+            return UiLanguage.t("请选择重复的星期", "請選擇重複的星期", "Select at least one weekday");
         if(e.repeat!=ONCE && e.until!=0 && (!ScheduleDay.valid(e.until) || e.until<ScheduleDay.of(e)))
-            return UiLang.t("截止日期不能早于开始日期", "截止日期不能早於開始日期", "The end date cannot precede the start date");
-        if(e.repeat!=ONCE && !hasScheduledDate(e)) return UiLang.t("所选日期范围内没有重复日程", "所選日期範圍內沒有重複日程", "No selected weekday falls in this date range");
+            return UiLanguage.t("截止日期不能早于开始日期", "截止日期不能早於開始日期", "The end date cannot precede the start date");
+        if(e.repeat!=ONCE && !hasScheduledDate(e)) return UiLanguage.t("所选日期范围内没有重复日程", "所選日期範圍內沒有重複日程", "No selected weekday falls in this date range");
         return null;
     }
     private static boolean hasScheduledDate(PersonalEvent e) {

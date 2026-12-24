@@ -37,13 +37,16 @@ public class EventVisibilityFlowTest {
     }
 
     @Test public void editorRestoresVisibilityAndDetectsUnsavedToggle() throws Exception {
-        String sheet = source("PastelCourseSheet");
+        String sheet = source("CourseBottomSheet");
         assertTrue(sheet.contains("state.putBoolean(\"showInTimetable\", activeEventDraft.showInTimetable)"));
         assertTrue(sheet.contains("restoredState.getBoolean(\"showInTimetable\", draft.showInTimetable)"));
         assertTrue(sheet.contains("showInTimetable.setChecked(draft.showInTimetable)"));
         assertTrue(sheet.contains("draft.showInTimetable = checked"));
-        String snapshot = sheet.substring(sheet.indexOf("private static String eventSnapshot("),
-                sheet.indexOf("private static String pastEventLabel("));
-        assertTrue(snapshot.contains("d.showInTimetable"));
+        assertTrue(sheet.contains("EventEditorState.snapshot(eventFields(inputs), draft, customReminder)"));
+        PersonalEvent draft = new PersonalEvent();
+        String[] inputs = {"Meet", "10", "", "", "", ""};
+        String initial = EventEditorState.snapshot(inputs, draft, false);
+        draft.showInTimetable = false;
+        assertTrue(!initial.equals(EventEditorState.snapshot(inputs, draft, false)));
     }
 }

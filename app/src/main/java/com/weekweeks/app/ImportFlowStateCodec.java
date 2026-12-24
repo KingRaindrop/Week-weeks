@@ -23,7 +23,7 @@ final class ImportFlowStateCodec {
         for (Map.Entry<PdfCourseParser.Issue, Integer> issue : flow.issues.entrySet())
             state.putInt("issue_" + issue.getKey().name(), issue.getValue());
         ArrayList<Bundle> rows = new ArrayList<>();
-        for (PdfCourseParser.ParsedCourse c : flow.items()) {
+        for (ParsedCourse c : flow.items()) {
             Bundle row = encode(c);
             row.putBoolean("excluded", !flow.selected(rows.size()));
             rows.add(row);
@@ -48,7 +48,7 @@ final class ImportFlowStateCodec {
         return state;
     }
 
-    static Bundle encode(PdfCourseParser.ParsedCourse c) {
+    static Bundle encode(ParsedCourse c) {
         Bundle row = new Bundle();
         row.putInt("day", c.day); row.putInt("start", c.period); row.putInt("end", c.endPeriod);
         row.putString("name", c.name); row.putString("weeks", c.weeks);
@@ -56,7 +56,7 @@ final class ImportFlowStateCodec {
         return row;
     }
 
-    private static boolean decode(Bundle row, PdfCourseParser.ParsedCourse c, boolean editing) {
+    private static boolean decode(Bundle row, ParsedCourse c, boolean editing) {
         if (row == null) return false;
         c.day = row.getInt("day"); c.period = row.getInt("start"); c.endPeriod = row.getInt("end");
         c.name = row.getString("name", ""); c.weeks = row.getString("weeks", "");
@@ -73,9 +73,9 @@ final class ImportFlowStateCodec {
             ImportFlowState.Stage stage = ImportFlowState.Stage.valueOf(state.getString("stage", "DONE"));
             ArrayList<Bundle> rows = state.getParcelableArrayList("rows");
             if (rows != null && rows.size() > 200) return null;
-            List<PdfCourseParser.ParsedCourse> items = new ArrayList<>();
+            List<ParsedCourse> items = new ArrayList<>();
             if (rows != null) for (Bundle row : rows) {
-                PdfCourseParser.ParsedCourse c = new PdfCourseParser.ParsedCourse();
+                ParsedCourse c = new ParsedCourse();
                 if (!decode(row, c, false)) return null;
                 items.add(c);
             }

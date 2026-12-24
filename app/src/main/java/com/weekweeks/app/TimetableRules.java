@@ -9,13 +9,23 @@ import java.util.regex.Pattern;
 
 final class TimetableRules {
     static final int MAX_WEEK = 30;
+    static final int MAX_COURSE_FIELD_LENGTH = 60;
 
+    // Consume qualifiers with one range, not the whole comma-delimited field. A bracketed
+    // suffix must contain only parity (e.g. “(单)”), not the next range (“[单周 5-8周]”).
+    private static final String WEEK_PREFIX = "(?:[单双][ \\t周第()（）\\[\\]]*)?";
+    private static final String WEEK_SUFFIX = "(?:[ \\t周次)）\\]]*(?:[单双]+|[(（\\[][ \\t]*[单双]+[ \\t周]*[)）\\]]))?";
     private static final Pattern WEEK_RANGE_PATTERN = Pattern.compile(
-            "(?<!\\d)(\\d{1,2})(?:\\s*(?:-|~|～|—|–|至|到)\\s*(\\d{1,2}))?\\s*周?"
+            "(?<!\\d)" + WEEK_PREFIX + "(\\d{1,2})(?:\\s*[-~～—–至到]\\s*(?:第\\s*)?(\\d{1,2}))?" + WEEK_SUFFIX
     );
+    private static final Pattern ALL_WEEKS = Pattern.compile("(?i)every\\s+week|all\\s+weeks");
+    private static final Pattern ENGLISH_WEEK = Pattern.compile("(?i)\\bweeks?\\b");
+    private static final Pattern ENGLISH_ODD = Pattern.compile("(?i)\\bodd\\b");
+    private static final Pattern ENGLISH_EVEN = Pattern.compile("(?i)\\beven\\b");
     // Capture the entire number before checking limits; matching the tail of "101节" yields a wrong lesson.
     private static final Pattern PERIOD_WEEKS_PATTERN = Pattern.compile(
-            "(?<![0-9０-９])(?:第\\s*|[（(]?)([0-9０-９]++)(?:\\s*(?:-|－|﹣|~|～|—|–|至|到)\\s*([0-9０-９]++))?"
+            "(?<![0-9０-９])(?:第\\s*|[（(]?)([0-9０-９]++)"
+                    + "(?:\\s*(?:[节節]\\s*)?[-－﹣~～—–至到]\\s*(?:第\\s*)?([0-9０-９]++))?"
                     // Slashes can separate week ranges. Only the PDF field reader knows where labels begin.
                     + "\\s*[节節]\\s*[）)]?\\s*([^\\r\\n]*)"
     );
@@ -91,15 +101,66 @@ final class TimetableRules {
         return nowSeconds >= reminderStart ? TemporalState.REMINDER_WINDOW : TemporalState.UPCOMING;
     }
 
-    static WeekParseResult parseWeeks(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return new WeekParseResult(true, false, new boolean[MAX_WEEK + 1], null);
-        }
-        if (value.trim().matches("(?:每周|全周|全部周|所有周)")) {
-            return new WeekParseResult(true, false, new boolean[MAX_WEEK + 1], null);
-        }
+    /** All entry points share one syntax. Only the week field goes through these substitutions. */
+    static String normalizeWeeks(String value) {
+        if (value == null || value.isEmpty()) return "";
+        String weeks = scheduleNotation(value).replace('週', '周').replace('單', '单').replace('雙', '双')
+                .replace('〜', '～').replace('／', '/');
+        if (ALL_WEEKS.matcher(weeks).matches()) return "每周";
+        if (weeks.indexOf('w') >= 0 || weeks.indexOf('W') >= 0)
+            weeks = ENGLISH_WEEK.matcher(weeks).replaceAll("周");
+        if (weeks.indexOf('o') >= 0 || weeks.indexOf('O') >= 0)
+            weeks = ENGLISH_ODD.matcher(weeks).replaceAll("单");
+        if (weeks.indexOf('e') >= 0 || weeks.indexOf('E') >= 0)
+            weeks = ENGLISH_EVEN.matcher(weeks).replaceAll("双");
+        return weeks;
+    }
 
-        String normalized = normalizeWeekText(value);
+    /** Localize saved expressions without changing their meaning or rewriting malformed drafts. */
+    static String displayWeeks(String value) {
+        String normalized = normalizeWeeks(value);
+        if (normalized.isEmpty()) return value == null ? "" : value;
+        WeekParseResult parsed = parseNormalizedWeeks(normalized);
+        if (!parsed.valid) return value;
+        if (UiLanguage.current() == UiLanguage.HANT)
+            return normalized.replace('周', '週').replace('单', '單').replace('双', '雙');
+        if (!UiLanguage.isEnglish()) return normalized;
+        if (!parsed.explicit) return "Every week";
+
+        StringBuilder label = new StringBuilder();
+        Matcher ranges = WEEK_RANGE_PATTERN.matcher(normalized);
+        while (ranges.find()) {
+            if (label.length() != 0) label.append(", ");
+            label.append(ranges.group(1));
+            if (ranges.group(2) != null) label.append('-').append(ranges.group(2));
+            if (ranges.group().contains("单")) label.append(" (odd)");
+            if (ranges.group().contains("双")) label.append(" (even)");
+        }
+        if (label.length() <= MAX_COURSE_FIELD_LENGTH) return label.toString();
+
+        // A long translation can exceed the editor limit. Rebuild from the selected weeks,
+        // keeping every range intact, including a possible selection of the last week.
+        label.setLength(0);
+        for (int week = 1; week <= MAX_WEEK; week++) {
+            if (!parsed.weeks[week]) continue;
+            int first = week;
+            while (week < MAX_WEEK && parsed.weeks[week + 1]) week++;
+            if (label.length() != 0) label.append(',');
+            label.append(first);
+            if (week > first) label.append('-').append(week);
+        }
+        return label.toString();
+    }
+
+    static WeekParseResult parseWeeks(String value) {
+        return parseNormalizedWeeks(normalizeWeeks(value));
+    }
+
+    private static WeekParseResult parseNormalizedWeeks(String normalized) {
+        if (normalized.isEmpty() || "每周".equals(normalized) || "全周".equals(normalized)
+                || "全部周".equals(normalized) || "所有周".equals(normalized)) {
+            return new WeekParseResult(true, false, new boolean[MAX_WEEK + 1], null);
+        }
         boolean[] weeks = new boolean[MAX_WEEK + 1];
         Matcher matcher = WEEK_RANGE_PATTERN.matcher(normalized);
         boolean found = false;
@@ -108,20 +169,20 @@ final class TimetableRules {
             int start = parseInt(matcher.group(1));
             int end = matcher.group(2) == null ? start : parseInt(matcher.group(2));
             if (start < 1 || end < 1 || start > MAX_WEEK || end > MAX_WEEK) {
-                return WeekParseResult.invalid(UiLang.t("周次应在 1-" + MAX_WEEK + " 之间",
+                return WeekParseResult.invalid(UiLanguage.t("周次应在 1-" + MAX_WEEK + " 之间",
                         "週次應在 1-" + MAX_WEEK + " 之間", "Weeks must be between 1 and " + MAX_WEEK));
             }
             if (end < start) {
-                return WeekParseResult.invalid(UiLang.t("周次范围的结束周不能早于开始周",
+                return WeekParseResult.invalid(UiLanguage.t("周次范围的结束周不能早于开始周",
                         "週次範圍的結束週不能早於開始週", "End week can't be before the start week"));
             }
-            String context = tokenContext(normalized, matcher.start(), matcher.end());
-            if (context.contains("单") && context.contains("双")) {
-                return WeekParseResult.invalid(UiLang.t("同一周次范围不能同时标记为单周和双周",
+            String range = matcher.group();
+            boolean oddOnly = range.contains("单");
+            boolean evenOnly = range.contains("双");
+            if (oddOnly && evenOnly) {
+                return WeekParseResult.invalid(UiLanguage.t("同一周次范围不能同时标记为单周和双周",
                         "同一週次範圍不能同時標記為單週和雙週", "A week range can't be both odd weeks and even weeks"));
             }
-            boolean oddOnly = context.contains("单");
-            boolean evenOnly = context.contains("双");
             boolean tokenSelected = false;
             for (int week = start; week <= end; week++) {
                 if (oddOnly && week % 2 == 0) {
@@ -134,22 +195,21 @@ final class TimetableRules {
                 tokenSelected = true;
             }
             if (!tokenSelected) {
-                return WeekParseResult.invalid(UiLang.t("周次范围与单周/双周条件不匹配",
+                return WeekParseResult.invalid(UiLanguage.t("周次范围与单周/双周条件不匹配",
                         "週次範圍與單週/雙週條件不符", "Week range has no matching odd/even weeks"));
             }
             for (int i = matcher.start(); i < matcher.end(); i++) {
                 unmatched.setCharAt(i, ' ');
             }
-            clearParityMarkers(unmatched, normalized, matcher.start(), matcher.end());
             found = true;
         }
 
         String remainder = unmatched.toString()
                 .replaceAll("[\\s,，;；、/|及和()（）\\[\\]第周次]+", "");
         if (!found || !remainder.isEmpty()) {
-            return WeekParseResult.invalid(UiLang.t("无法识别上课周，请使用如 1-6周、9-17周 或 1-16周单周",
-                    "無法識別上課週，請使用如 1-6周、9-17周 或 1-16周单周",
-                    "Unrecognized weeks. Use e.g. 1-6周, 9-17周 or 1-16周单周"));
+            return WeekParseResult.invalid(UiLanguage.t("无法识别上课周，请使用如 1-6周、9-17周 或 1-16周单周",
+                    "無法識別上課週，請使用如 1-6週、9-17週 或 1-16週單週",
+                    "Unrecognized weeks. Try 1-6, 9-17 or 1-16 (odd)"));
         }
         return new WeekParseResult(true, true, weeks, null);
     }
@@ -232,19 +292,16 @@ final class TimetableRules {
                     && (week >= explicitWeeks.length || !explicitWeeks[week])) {
                 continue;
             }
-            Calendar target = Calendar.getInstance();
             long courseDate = courseDateMillisForWeek(calendarStartMillis, week, courseDay);
             if (courseDate < calendarStartMillis || courseDate > calendarEndMillis) {
                 continue;
             }
-            target.setTimeInMillis(courseDate);
-            target.set(Calendar.HOUR_OF_DAY, startMinutes / 60);
-            target.set(Calendar.MINUTE, startMinutes % 60);
-            target.set(Calendar.SECOND, 0);
-            target.set(Calendar.MILLISECOND, 0);
-            target.add(Calendar.MINUTE, -Math.max(0, leadMinutes));
-            if (target.getTimeInMillis() > afterMillis) {
-                triggers.add(target.getTimeInMillis());
+            // As for moved lessons, skip a nonexistent local start. The lead is elapsed time.
+            long start = ScheduleDay.time(ScheduleDay.at(courseDate), startMinutes);
+            if (start == -1L) continue;
+            long trigger = start - Math.max(0, leadMinutes) * 60_000L;
+            if (trigger > afterMillis) {
+                triggers.add(trigger);
             }
         }
         long[] result = new long[triggers.size()];
@@ -293,50 +350,6 @@ final class TimetableRules {
             }
         }
         return -1L;
-    }
-
-    private static String normalizeWeekText(String value) {
-        return value.trim()
-                .replace('－', '-')
-                .replace('﹣', '-')
-                .replace('〜', '～');
-    }
-
-    private static String tokenContext(String value, int start, int end) {
-        int left = start;
-        while (left > 0 && !isSeparator(value.charAt(left - 1))) {
-            left--;
-        }
-        int right = end;
-        while (right < value.length() && !isSeparator(value.charAt(right))) {
-            right++;
-        }
-        return value.substring(left, right);
-    }
-
-    private static void clearParityMarkers(StringBuilder unmatched, String value, int start, int end) {
-        int left = start;
-        while (left > 0 && !isSeparator(value.charAt(left - 1))) {
-            left--;
-        }
-        int right = end;
-        while (right < value.length() && !isSeparator(value.charAt(right))) {
-            right++;
-        }
-        for (int i = left; i < right; i++) {
-            char marker = value.charAt(i);
-            if (marker == '单' || marker == '双') {
-                unmatched.setCharAt(i, ' ');
-            }
-        }
-    }
-
-    private static boolean isSeparator(char value) {
-        return value == ',' || value == '，'
-                || value == ';' || value == '；'
-                || value == '、' || value == '/' || value == '及' || value == '和'
-                || value == '\n' || value == '\r'
-                || value == '|';
     }
 
     private static int parseInt(String value) {

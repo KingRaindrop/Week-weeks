@@ -83,7 +83,7 @@ final class XlsxTimetableParser {
                     }
                 }
             });
-            List<PdfCourseParser.ParsedCourse> courses = new ArrayList<>();
+            List<ParsedCourse> courses = new ArrayList<>();
             List<String> errors = new ArrayList<>();
             for (String[] sheet : sheets) {
                 byte[] data = files.get(sheet[1]);
@@ -93,7 +93,7 @@ final class XlsxTimetableParser {
                 boolean populated = false;
                 for (List<String> row : reader.rows) for (String cell : row) if (!cell.trim().isEmpty()) populated = true;
                 if (reader.unsupportedValue) {
-                    errors.add(sheet[0] + ": " + UiLang.t("含公式、布尔值或错误值，请导出为纯值课表", "含公式、布林值或錯誤值，請匯出為純值課表", "The worksheet contains formulas, booleans or errors. Export a values-only timetable"));
+                    errors.add(sheet[0] + ": " + UiLanguage.t("含公式、布尔值或错误值，请导出为纯值课表", "含公式、布林值或錯誤值，請匯出為純值課表", "The worksheet contains formulas, booleans or errors. Export a values-only timetable"));
                     continue;
                 }
                 if (!populated && reader.merges.isEmpty()) continue;
@@ -101,10 +101,10 @@ final class XlsxTimetableParser {
                 courses.addAll(result.courses);
                 for (String error : result.errors) errors.add(sheet[0] + ": " + error);
             }
-            if (courses.isEmpty() && errors.isEmpty()) errors.add(UiLang.t("工作簿中没有可导入的课程", "活頁簿中沒有可匯入的課程", "No courses found in workbook"));
+            if (courses.isEmpty() && errors.isEmpty()) errors.add(UiLanguage.t("工作簿中没有可导入的课程", "活頁簿中沒有可匯入的課程", "No courses found in workbook"));
             return new TextTimetableParser.Result(courses, errors);
         } catch (Exception error) {
-            throw new ImportException(UiLang.t("无法读取 XLSX：文件损坏、结构不受支持或超过安全上限", "無法讀取 XLSX：檔案損壞、結構不受支援或超過安全上限", "Cannot read XLSX: damaged, unsupported or exceeds safety limits"));
+            throw new ImportException(UiLanguage.t("无法读取 XLSX：文件损坏、结构不受支持或超过安全上限", "無法讀取 XLSX：檔案損壞、結構不受支援或超過安全上限", "Cannot read XLSX: damaged, unsupported or exceeds safety limits"));
         }
     }
 

@@ -1,5 +1,8 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.theme.FontSizeRules;
+import com.weekweeks.app.ui.settings.SettingsRowContent;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.app.Instrumentation;
@@ -541,7 +544,7 @@ public final class UiRefinementDeviceTest extends Instrumentation {
 
     private void verifyNarrowPresentation(boolean dark) throws Throwable {
         Dialog[] holder = {null};
-        PastelTimetableView[] view = {null};
+        TimetableView[] view = {null};
         long[] addedDate = {Long.MIN_VALUE};
         long[][] picked = {null};
         long[] dates = AgendaDates.weekdays(browseDate);
@@ -552,14 +555,14 @@ public final class UiRefinementDeviceTest extends Instrumentation {
                 Configuration config = new Configuration(current.getResources().getConfiguration());
                 config.fontScale = 2f;
                 Context context = current.createConfigurationContext(config);
-                PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                        PastelTimetableView.Actions.class.getClassLoader(), new Class<?>[]{PastelTimetableView.Actions.class},
+                TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                        TimetableView.Actions.class.getClassLoader(), new Class<?>[]{TimetableView.Actions.class},
                         (proxy, method, args) -> {
                             if ("onAddEventOnDate".equals(method.getName())) addedDate[0] = (Long) args[0];
                             if ("onEvents".equals(method.getName())) picked[0] = ((long[]) args[0]).clone();
                             return null;
                         });
-                view[0] = new PastelTimetableView(context, dark, null, actions);
+                view[0] = new TimetableView(context, dark, null, actions);
                 view[0].setDisplayMode(DisplayMode.AGENDA);
                 view[0].bind(Collections.emptyList(), Arrays.asList("08:00-08:45"), "界面优化检查",
                         false, true, true, null, "", "", false, false);
@@ -611,17 +614,19 @@ public final class UiRefinementDeviceTest extends Instrumentation {
                 String modeName = text(tagged(view[0], "timetable:mode_label"));
                 check(!modeName.trim().isEmpty(), "Current display mode has no separate label");
                 String weekName = text(tagged(view[0], "nav:week")), listName = text(tagged(view[0], "nav:list"));
-                check(weekName.contains("周") && listName.contains("列表")
-                        && text(tagged(view[0], "nav:mine")).contains("我的"), "Navigation still confuses layout with display mode");
+                check(weekName.contains(string("timetable_layout_week"))
+                        && listName.contains(string("timetable_layout_list"))
+                        && text(tagged(view[0], "nav:mine")).contains(string("view_tab_mine")),
+                        "Navigation still confuses layout with display mode");
                 check(clickAncestor(tagged(view[0], "nav:list")) && view[0].isAgenda(), "List navigation is unreachable");
                 check(clickAncestor(tagged(view[0], "nav:week")) && !view[0].isAgenda(), "Week navigation is unreachable");
                 for (DisplayMode mode : DisplayMode.values()) {
                     view[0].setDisplayMode(mode);
                     check(weekName.equals(text(tagged(view[0], "nav:week")))
                                     && listName.equals(text(tagged(view[0], "nav:list"))), "Display mode renamed navigation layout");
-                    String modeResource = mode == DisplayMode.TIMETABLE ? "ui_refinement_mode_courses"
-                            : mode == DisplayMode.AGENDA ? "ui_refinement_mode_agenda" : "ui_refinement_mode_combined";
-                    check(string("ui_refinement_content_mode", string(modeResource))
+                    String modeResource = mode == DisplayMode.TIMETABLE ? "timetable_mode_courses"
+                            : mode == DisplayMode.AGENDA ? "timetable_mode_agenda" : "timetable_mode_combined";
+                    check(string("timetable_content_mode", string(modeResource))
                                     .equals(text(tagged(view[0], "timetable:mode_label"))),
                             "Independent mode label does not describe the active content mode");
                 }
@@ -632,7 +637,7 @@ public final class UiRefinementDeviceTest extends Instrumentation {
             screenshot("narrow-font200-" + (dark ? "dark" : "light") + ".png");
 
             long[] allIds = new long[120];
-            List<PastelTimetableView.EventEntry> many = new ArrayList<>();
+            List<TimetableView.EventEntry> many = new ArrayList<>();
             for (int i = 0; i < allIds.length; i++) {
                 allIds[i] = 99600L + i;
                 many.add(viewEvent(allIds[i], "密集安排" + (i + 1), 0, 540, 541));
@@ -668,8 +673,8 @@ public final class UiRefinementDeviceTest extends Instrumentation {
         status("PASS " + (dark ? "dark" : "light") + " 320dp/200% seven hit regions, passive hint/navigation; 280dp 99+ badge selects all 120 IDs");
     }
 
-    private static PastelTimetableView.EventEntry viewEvent(long id, String title, int day, int start, int end) {
-        PastelTimetableView.EventEntry event = new PastelTimetableView.EventEntry();
+    private static TimetableView.EventEntry viewEvent(long id, String title, int day, int start, int end) {
+        TimetableView.EventEntry event = new TimetableView.EventEntry();
         event.id = id; event.title = title; event.day = day; event.startMinutes = start;
         event.endMinutes = end; event.hasEnd = true; event.endMillis = Long.MAX_VALUE;
         event.time = PersonalEvent.formatTime(start) + "–" + PersonalEvent.formatTime(end);
@@ -726,7 +731,7 @@ public final class UiRefinementDeviceTest extends Instrumentation {
         check(value != null && value.getParent() != null, "Parent settings overlay missing"); return value;
     }
     private View row(String key) throws Exception { return tagged(settings(), "settings:row:" + key); }
-    private PastelTimetableView timetable() throws Exception { return (PastelTimetableView) field(current, "pastelTimetable"); }
+    private TimetableView timetable() throws Exception { return (TimetableView) field(current, "pastelTimetable"); }
     private EditText[] eventInputs() throws Exception { return (EditText[]) field(field(current, "activeEventEditor"), "activeEventInputs"); }
     private Dialog eventDialog() throws Exception {
         Object sheet = field(current, "activeEventEditor"); check(sheet != null, "Event editor missing");
@@ -782,7 +787,7 @@ public final class UiRefinementDeviceTest extends Instrumentation {
             settle();
             ui(() -> {
                 ready[0] = view.getWidth() > 0 && !view.isLayoutRequested();
-                if (ready[0] && view instanceof PastelTimetableView) {
+                if (ready[0] && view instanceof TimetableView) {
                     ViewGroup grid = (ViewGroup) field(view, "grid");
                     ready[0] = grid.getWidth() > 0 && grid.getChildCount() > 0 && !grid.isLayoutRequested()
                             && (Integer) field(grid, "builtWidth") == grid.getWidth();

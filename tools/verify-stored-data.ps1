@@ -121,7 +121,7 @@ foreach ($entry in $sources.GetEnumerator()) {
     [System.IO.File]::WriteAllText($path, $entry.Value, $utf8)
     $generated += $path
 }
-$names = @('StoredTimetableSnapshot','Course','CourseColorRules','CoursePalette','ImportPlanner','PdfCourseParser','PdfDocumentStreams','ImportException','PersonalEvent','LessonSchedule','ScheduleDay','EventSeries','AgendaDates','TimetableRules','UiLang')
+$names = @('StoredTimetableSnapshot','Course','CourseColorRules','CoursePalette','ImportPlanner','PdfCourseParser','ParsedCourse','PdfDocumentStreams','ImportException','PersonalEvent','LessonSchedule','ScheduleDay','EventSeries','AgendaDates','TimetableRules','UiLanguage')
 $production = $names | ForEach-Object { Join-Path $root ('app\src\main\java\com\weekweeks\app\' + $_ + '.java') }
 & (Join-Path $env:JAVA_HOME 'bin\javac.exe') -encoding UTF-8 --release 17 -d $out @generated @production
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

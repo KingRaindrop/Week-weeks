@@ -50,7 +50,7 @@ final class WeeklyGridParser {
     }
 
     private static final class Problem extends Exception {
-        Problem(String at, String zh, String tw, String en) { super(at + ": " + UiLang.t(zh, tw, en)); }
+        Problem(String at, String zh, String tw, String en) { super(at + ": " + UiLanguage.t(zh, tw, en)); }
     }
 
     private static int width(List<String> fields) {
@@ -102,7 +102,7 @@ final class WeeklyGridParser {
             int[] days = weekdayColumns(head);
             Map<Integer, Slot> slots = readPeriods(rows, header.index + 1, days.length, maxPeriods);
             applyMerges(merges, header.titleLine, slots, days.length, maxPeriods);
-            List<PdfCourseParser.ParsedCourse> courses = new ArrayList<>();
+            List<ParsedCourse> courses = new ArrayList<>();
             for (Slot slot : slots.values()) {
                 for (int col = 1; col < days.length; col++) {
                     String value = cell(slot.row.fields, col);
@@ -199,10 +199,10 @@ final class WeeklyGridParser {
     }
 
     private static void appendCell(String value, String at, int day, int first, int last,
-                                   List<PdfCourseParser.ParsedCourse> out, int max) throws Problem {
+                                   List<ParsedCourse> out, int max) throws Problem {
         String text = INLINE_LABEL.matcher(value.replace("\r\n", "\n").replace('\r', '\n')).replaceAll("\n");
         int initialCount = out.size(), seen = 0;
-        PdfCourseParser.ParsedCourse current = null;
+        ParsedCourse current = null;
         for (String raw : text.split("\n", -1)) {
             String line = raw.trim();
             if (line.isEmpty() || line.equals("---")) { current = null; continue; }
@@ -212,7 +212,7 @@ final class WeeklyGridParser {
                 checkLength(line, at);
                 if (labelled || weekLine(line)) throw new Problem(at, "每门课的首行须为课程名", "每門課的首行須為課程名", "Start each course with its name");
                 if (out.size() >= max) throw new Problem(at, "课程数量超过上限", "課程數量超過上限", "Course limit exceeded");
-                current = new PdfCourseParser.ParsedCourse();
+                current = new ParsedCourse();
                 current.name = line; current.day = day; current.period = first; current.endPeriod = last;
                 out.add(current);
                 seen = 0;

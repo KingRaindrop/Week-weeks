@@ -70,10 +70,10 @@ final class CoursePalette {
 
     private CoursePalette() { }
 
-    /** Display name of muted color {@code index} (0-based within {@link #MUTED_NAMES}) in the current {@link UiLang}. */
+    /** Display name of muted color {@code index} (0-based within {@link #MUTED_NAMES}) in the current {@link UiLanguage}. */
     static String name(int index) {
         if (index < 0 || index >= MUTED_NAMES.length) return "";
-        return UiLang.t(MUTED_NAMES[index], MUTED_NAMES_HANT[index], MUTED_NAMES_EN[index]);
+        return UiLanguage.t(MUTED_NAMES[index], MUTED_NAMES_HANT[index], MUTED_NAMES_EN[index]);
     }
 
     /** Returns a new array: legacy colors first, then the muted colors. The input is not modified. */
@@ -84,7 +84,7 @@ final class CoursePalette {
         return result;
     }
 
-    /** Returns a new array: legacy names first, then the muted names in the current {@link UiLang}. */
+    /** Returns a new array: legacy names first, then the muted names in the current {@link UiLanguage}. */
     static String[] appendNames(String[] legacy) {
         String[] base = legacy == null ? new String[0] : legacy;
         String[] result = Arrays.copyOf(base, base.length + MUTED_NAMES.length);

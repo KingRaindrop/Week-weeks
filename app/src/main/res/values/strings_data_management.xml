@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="data_title">数据管理</string>
+    <string name="data_subtitle">备份、恢复与导出</string>
+    <string name="data_backup_group">完整备份</string>
+    <string name="data_backup_info">包含课程、调停课、日程、提醒偏好、节次、学期及外观和语言设置。请将备份保存在应用外。</string>
+    <string name="data_backup">导出完整备份</string>
+    <string name="data_import">从备份恢复</string>
+    <string name="data_export_group">导出课表</string>
+    <string name="data_export_info">仅导出课程，不含个人日程。CSV 保留常规课表，图片和日历包含调停课。图片从 %1$s 开始。</string>
+    <string name="data_csv">课程列表 · CSV</string>
+    <string name="data_png">所选周课表 · PNG</string>
+    <string name="data_ics">学期日历 · ICS</string>
+    <string name="data_empty">没有可导出的课程，请检查学期和上课周。</string>
+    <string name="data_protection">可用密码保护备份，在其他设备上用相同密码恢复。密码遗失后无法找回。</string>
+    <string name="data_password">备份密码</string>
+    <string name="data_repeat">再次输入密码</string>
+    <string name="data_short">请至少输入 8 个字符</string>
+    <string name="data_mismatch">两次输入的密码不一致</string>
+    <string name="data_protect">加密并保存</string>
+    <string name="data_plain_warning">不加密时，获得文件的人可以读取全部内容。</string>
+    <string name="data_plain">不加密，直接保存</string>
+    <string name="data_clear_password">若要保存未加密备份，请先清空两个密码框。</string>
+    <string name="data_unlock_info">这是加密备份，请输入导出时设置的密码。</string>
+    <string name="data_preview">恢复预览</string>
+    <string name="data_summary">课程 %1$d 门 · 个人日程 %2$d 条\n调课、停课及日程变更 %3$d 次\n每天 %4$d 节\n学期 %5$s</string>
+    <string name="data_no_term">未设置</string>
+    <string name="data_overwrite">恢复会替换本机课程、日程和设置，并重建提醒。建议先备份现有数据。</string>
+    <string name="data_confirm">确认替换并恢复</string>
+    <string name="data_wait">正在处理文件，请稍候…</string>
+    <string name="data_saved">文件已保存</string>
+    <string name="data_restored">数据已恢复，请在设置中检查提醒权限。</string>
+    <string name="data_invalid">无法读取备份，请检查文件是否完整、版本是否受支持。原有数据未更改。</string>
+    <string name="data_password_wrong">密码不正确或文件已损坏，请重新输入或取消。</string>
+    <string name="data_restore_failed">恢复失败，已保留原有数据。请检查可用空间。</string>
+    <string name="data_export_failed">导出失败，请检查数据及保存位置。</string>
+    <string name="data_picker_error">无法打开文件选择器或访问文件。</string>
+    <string name="data_import_busy">课表导入尚未完成，请稍后再试。</string>
+    <string name="data_set_term">请先在设置中确认学期日期，再导出图片或日历。</string>
+    <string name="data_bad_weeks">有课程的上课周格式无效，请修正后再导出。</string>
+    <string name="data_interrupted">文件操作已中断，请重新选择文件或重新导出。</string>
+    <string name="data_bad_schedule">学期或节次数据不完整，已停止导出。请在设置中检查并重新保存。</string>
+    <string name="data_bad_lesson_time">%1$s 有课程时间在当前时区无效，已停止导出。请检查当天的节次或调课时间。</string>
+    <string name="data_prepare_failed">无法在本机准备恢复数据。请检查设备存储和解锁状态，原有数据未更改。</string>
+</resources>

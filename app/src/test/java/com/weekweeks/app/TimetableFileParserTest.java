@@ -11,7 +11,7 @@ public class TimetableFileParserTest {
     private TimetableFileParser.Result parse(byte[] bytes, String name) throws Exception {
         return TimetableFileParser.parse(bytes, name, 16, 1024 * 1024, 500);
     }
-    @After public void resetLanguage() { UiLang.set(UiLang.HANS); }
+    @After public void resetLanguage() { UiLanguage.set(UiLanguage.HANS); }
     @Test public void utf8CsvFileUsesHeaderAndQuotedWeeks() throws Exception {
         String csv = "Course,Day,Periods,Weeks,Room,Teacher\r\nMath,Monday,1-2,\"1-4周,8-16周\",A101,Teacher";
         TimetableFileParser.Result result = parse(csv.getBytes(StandardCharsets.UTF_8), "courses.CSV");

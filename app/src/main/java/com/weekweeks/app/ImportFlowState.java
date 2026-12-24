@@ -10,10 +10,10 @@ import java.util.Map;
 final class ImportFlowState {
     enum Stage { REVIEW, EDIT, PERIODS, RESULT, CALENDAR, DONE }
     private Stage stage = Stage.REVIEW;
-    private List<PdfCourseParser.ParsedCourse> items;
+    private List<ParsedCourse> items;
     private boolean[] excluded;
     private int editing = -1;
-    private PdfCourseParser.ParsedCourse draft;
+    private ParsedCourse draft;
     final String sourceLabel;
     final String sourceUri;
     final Map<PdfCourseParser.Issue, Integer> issues = new EnumMap<>(PdfCourseParser.Issue.class);
@@ -23,18 +23,18 @@ final class ImportFlowState {
     boolean[] initialWarnings; // Presentation order only; current warnings are recalculated from the selection.
     int omitted;
 
-    ImportFlowState(List<PdfCourseParser.ParsedCourse> items, String label, String uri) {
+    ImportFlowState(List<ParsedCourse> items, String label, String uri) {
         this.items = new ArrayList<>(items.size());
-        for (PdfCourseParser.ParsedCourse item : items) this.items.add(copy(item));
+        for (ParsedCourse item : items) this.items.add(copy(item));
         excluded = new boolean[items.size()];
         sourceLabel = label;
         sourceUri = uri;
     }
 
     Stage stage() { return stage; }
-    List<PdfCourseParser.ParsedCourse> items() {
-        List<PdfCourseParser.ParsedCourse> snapshot = new ArrayList<>(items.size());
-        for (PdfCourseParser.ParsedCourse item : items) snapshot.add(copy(item));
+    List<ParsedCourse> items() {
+        List<ParsedCourse> snapshot = new ArrayList<>(items.size());
+        for (ParsedCourse item : items) snapshot.add(copy(item));
         return snapshot;
     }
     int rejected() {
@@ -61,7 +61,7 @@ final class ImportFlowState {
         stage = Stage.EDIT;
     }
     int editing() { return editing; }
-    PdfCourseParser.ParsedCourse draft() { return draft; }
+    ParsedCourse draft() { return draft; }
     void endEdit(boolean apply) {
         if (stage != Stage.EDIT) return;
         if (apply) items.set(editing, copy(draft));
@@ -91,7 +91,7 @@ final class ImportFlowState {
         editing = -1;
     }
 
-    static ImportFlowState restore(Stage stage, List<PdfCourseParser.ParsedCourse> items,
+    static ImportFlowState restore(Stage stage, List<ParsedCourse> items,
                                    String label, String uri, ImportPlanner.Result result) {
         ImportFlowState flow = new ImportFlowState(items, label, uri);
         flow.stage = stage;
@@ -103,8 +103,8 @@ final class ImportFlowState {
         return flow;
     }
 
-    private static PdfCourseParser.ParsedCourse copy(PdfCourseParser.ParsedCourse item) {
-        PdfCourseParser.ParsedCourse c = new PdfCourseParser.ParsedCourse();
+    private static ParsedCourse copy(ParsedCourse item) {
+        ParsedCourse c = new ParsedCourse();
         c.day = item.day; c.period = item.period; c.endPeriod = item.endPeriod;
         c.name = item.name; c.weeks = item.weeks; c.room = item.room; c.teacher = item.teacher;
         return c;

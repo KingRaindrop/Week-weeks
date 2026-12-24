@@ -3,6 +3,8 @@ package com.weekweeks.app;
 import org.junit.Test;
 
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.TimeZone;
 
 public class TimetableRulesTest {
     @Test
@@ -66,6 +68,33 @@ public class TimetableRulesTest {
     }
 
     @Test
+    public void parityBelongsOnlyToItsOwnWeekRange() {
+        for (String expression : new String[]{"[1-4周] [5-8周单周]", "第1-4周 第5-8周(单)",
+                "1-4周 5-8周单周", "1-4周第5-8周（单）", "[1-4周][单周 5-8周]"}) {
+            check(TimetableRules.sameWeekExpression(expression, "1-5,7"), "wrong weeks: " + expression);
+        }
+        check(TimetableRules.sameWeekExpression("1-4周(单) 5-8周(双)", "1,3,6,8"), "mixed qualifiers");
+        check(TimetableRules.sameWeekExpression("1 - 6 周 (单)", "1,3,5"), "spaces inside a range");
+        check(TimetableRules.sameWeekExpression("双周 2 ～ 6 周", "2,4,6"), "spaced prefix");
+        check(!TimetableRules.parseWeeks("单周 1-6周(双)").valid, "contradictory qualifiers");
+        check(!TimetableRules.parseWeeks("1-6周，(单)").valid, "detached qualifier");
+    }
+
+    @Test
+    public void groupedWeeksReportTheActualWeekTwoConflictInImportReview() {
+        TextTimetableParser.Result text = TextTimetableParser.parse(
+                "数学|周一|1|[1-4周] [5-8周单周]\n物理|周一|1|2周\n英语|周一|1|6周", 11, 200);
+        check(text.errors.isEmpty() && text.courses.size() == 3, "grouped text import failed");
+        LessonSchedule term = new LessonSchedule(ScheduleDay.millis(20260302), ScheduleDay.millis(20260426));
+        ImportReview review = new ImportReview(new ImportFlowState(text.courses, "Text", null),
+                Collections.emptyList(), term, 11, 200, 60, null);
+        check(review.conflicts == 1 && review.displayRows.get(0).firstOverlap.actualDate == 20260309,
+                "week two must conflict; week six must remain free");
+        review.toggle(1);
+        check(review.conflicts == 0, "week six must not conflict after excluding physics");
+    }
+
+    @Test
     public void testTextMatching() {
         String left = TimetableRules.normalizedCourseText("Data   Structures");
         String right = TimetableRules.normalizedCourseText(" data structures ");
@@ -126,6 +155,36 @@ public class TimetableRulesTest {
         );
         check(clipped.length == 0,
                 "course days after the configured term end must not create reminders");
+    }
+
+    @Test
+    public void nonexistentLessonTimeIsSkippedWithoutMovingTheFollowingReminder() {
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+            long start = ScheduleDay.millis(20260302), end = ScheduleDay.millis(20260315);
+            long[] times = TimetableRules.reminderTriggerTimes(start, end, 2, 6, 150, 30, null, start);
+            Course course = new Course();
+            course.day = 6;
+            long next = new LessonSchedule(start, end).nextRegularStart(course, 20260302, 150, start);
+            check(next == ScheduleDay.time(20260315, 150), "next lesson must skip the spring gap");
+            check(times.length == 1 && times[0] == next - 30 * 60_000L,
+                    "nonexistent 02:30 must not drift to 03:30 or change next week");
+        } finally { TimeZone.setDefault(previous); }
+    }
+
+    @Test
+    public void reminderLeadIsElapsedTimeEvenAcrossTheSpringClockChange() {
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"));
+            long start = ScheduleDay.millis(20270322), end = ScheduleDay.millis(20270328);
+            check(TimetableRules.reminderTriggerTimes(start, end, 1, 6, 150, 30, null, start).length == 0,
+                    "02:30 does not exist on this date");
+            long[] times = TimetableRules.reminderTriggerTimes(start, end, 1, 6, 195, 30, null, start);
+            check(times.length == 1 && times[0] == ScheduleDay.time(20270328, 105),
+                    "03:15 CEST minus 30 elapsed minutes should be 01:45 CET");
+        } finally { TimeZone.setDefault(previous); }
     }
 
     private static void expect(Object expected, Object actual) {

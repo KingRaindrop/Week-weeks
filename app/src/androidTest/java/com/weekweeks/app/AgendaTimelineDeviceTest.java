@@ -242,7 +242,7 @@ public final class AgendaTimelineDeviceTest extends Instrumentation {
             check(storedEvent(HALF_ID).getInt("end") == 630, "Actual editor did not persist the new end time");
             boolean bound = false;
             for (Object item : (List<?>) field(timetable(), "events")) {
-                PastelTimetableView.EventEntry entry = (PastelTimetableView.EventEntry) item;
+                TimetableView.EventEntry entry = (TimetableView.EventEntry) item;
                 if (entry.id == HALF_ID) {
                     bound = true;
                     check(entry.endMinutes == 630 && entry.hasEnd,
@@ -394,7 +394,7 @@ public final class AgendaTimelineDeviceTest extends Instrumentation {
     /** Nonempty, narrow two-times-font geometry; callbacks are fictional and cannot save data. */
     private void verifyNarrowLargeText() throws Throwable {
         Dialog[] dialog = {null};
-        PastelTimetableView[] view = {null};
+        TimetableView[] view = {null};
         Context[] context = {null};
         long[][] picked = {null};
         long[] addedDate = {Long.MIN_VALUE}, opened = {Long.MIN_VALUE};
@@ -407,15 +407,15 @@ public final class AgendaTimelineDeviceTest extends Instrumentation {
                 configuration.fontScale = 2f;
                 configuration.setLocale(Locale.SIMPLIFIED_CHINESE);
                 context[0] = current.createConfigurationContext(configuration);
-                PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                        PastelTimetableView.Actions.class.getClassLoader(), new Class<?>[]{PastelTimetableView.Actions.class},
+                TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                        TimetableView.Actions.class.getClassLoader(), new Class<?>[]{TimetableView.Actions.class},
                         (proxy, method, args) -> {
                             if ("onEvents".equals(method.getName())) picked[0] = ((long[]) args[0]).clone();
                             if ("onAddEventOnDate".equals(method.getName())) addedDate[0] = (Long) args[0];
                             if ("onEvent".equals(method.getName())) opened[0] = (Long) args[0];
                             return null;
                         });
-                view[0] = new PastelTimetableView(context[0], true, null, actions);
+                view[0] = new TimetableView(context[0], true, null, actions);
                 view[0].setDisplayMode(DisplayMode.AGENDA);
                 view[0].bind(Collections.emptyList(), Arrays.asList("08:00-08:45"), "时间轴大字检查",
                         false, true, true, null, "", "", false, false);
@@ -526,8 +526,8 @@ public final class AgendaTimelineDeviceTest extends Instrumentation {
         status("PASS real OPPO Sans asset, card and hour-label fonts: " + cards + " cards, " + clocks + " hour labels");
     }
 
-    private static PastelTimetableView.EventEntry viewEvent(long id, String title, int day, int start, int end) {
-        PastelTimetableView.EventEntry event = new PastelTimetableView.EventEntry();
+    private static TimetableView.EventEntry viewEvent(long id, String title, int day, int start, int end) {
+        TimetableView.EventEntry event = new TimetableView.EventEntry();
         event.id = id; event.title = title; event.day = day; event.startMinutes = start;
         event.endMinutes = end; event.hasEnd = true; event.endMillis = Long.MAX_VALUE;
         event.time = PersonalEvent.formatTime(start) + "–" + PersonalEvent.formatTime(end);
@@ -687,7 +687,7 @@ public final class AgendaTimelineDeviceTest extends Instrumentation {
         throw new AssertionError("Actual timeline grid did not finish layout");
     }
 
-    private PastelTimetableView timetable() throws Exception { return (PastelTimetableView) field(current, "pastelTimetable"); }
+    private TimetableView timetable() throws Exception { return (TimetableView) field(current, "pastelTimetable"); }
     private ViewGroup grid() throws Exception { return (ViewGroup) field(timetable(), "grid"); }
     private int dp(float value) { return Math.round(value * current.getResources().getDisplayMetrics().density); }
     private Dialog sheetDialog(String ownerField, String dialogField) throws Exception {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="com.weekweeks.app.FollowupAuditDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.InteractionFixDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.NavigationStateDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.DisplayModeDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.AgendaTimelineDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.SwipeNavigationDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.SettingsChildrenDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.ParserDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.StabilityDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+    <instrumentation android:name="com.weekweeks.app.UiRefinementDeviceTest" android:targetPackage="com.weekweeks.app.audit" />
+</manifest>

@@ -1,0 +1,12 @@
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.androidComponents.finalizeDsl { android ->
+            android.defaultConfig.applicationId = 'com.weekweeks.app.audit'
+            android.defaultConfig.testInstrumentationRunner = 'com.weekweeks.app.FollowupAuditDeviceTest'
+            android.sourceSets.androidTest.manifest.srcFile(project.rootProject.file('tools/data-audit/AndroidManifest.xml'))
+            android.sourceSets.main.assets.setSrcDirs([])
+            android.buildTypes.debug.buildConfigField 'boolean', 'ENABLE_TEST_COURSE', 'false'
+            android.buildTypes.debug.resValue 'string', 'app_name', 'Week weeks QA'
+        }
+    }
+}

@@ -6,11 +6,11 @@
     <string name="overlap_courses_title">Overlapping classes</string>
     <string name="overlap_courses_description">%1$s, periods %2$d–%3$d. Overlapping classes: %4$s. Tap to choose a class</string>
     <plurals name="import_overlap_count">
-        <item quantity="one">%1$d pair of classes overlaps</item><item quantity="other">%1$d pairs of classes overlap</item>
+        <item quantity="one">%1$d class conflict</item><item quantity="other">%1$d class conflicts</item>
     </plurals>
     <string name="import_overlap_explanation">Checked classes will be kept even if they overlap.</string>
     <string name="import_overlap_pair">• %1$s / %2$s: %3$s, periods %4$d–%5$d, with shared teaching weeks</string>
-    <string name="import_overlap_pending_calendar">No academic calendar is set. These are potential overlaps based on teaching weeks.</string>
+    <string name="import_overlap_pending_calendar">No term dates set. Class conflicts are estimates based on weekdays and teaching weeks. Event conflicts and term dates cannot be checked yet.</string>
     <string name="import_actual_overlap_pair">• %1$s / %2$s: e.g. %3$s, periods %4$d–%5$d</string>
     <plurals name="import_overlap_more">
         <item quantity="one">%1$d more overlapping pair. Open the shared entries after importing to review.</item>

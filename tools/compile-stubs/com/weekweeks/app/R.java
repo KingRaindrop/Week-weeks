@@ -9,9 +9,6 @@ final class R {
         static final int ic_clock_outline = 5;
         static final int ic_file_text = 6;
         static final int ic_moon_deep_blue = 7;
-        static final int ic_more_horizontal = 8;
-        static final int ic_plus = 9;
-        static final int ic_settings_outline = 10;
         static final int ic_sun_10_white = 11;
         static final int ic_trash_outline = 12;
         static final int ic_palette_outline = 13;

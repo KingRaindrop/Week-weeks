@@ -55,7 +55,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         ui(() -> {
             long end = (Long) call(current, "calendarEndMillis", new Class<?>[0]);
             call(current, "browsePastelDate", new Class<?>[]{long.class}, AgendaDates.shift(end, 35));
-            PastelTimetableView view = (PastelTimetableView) field(current, "pastelTimetable");
+            TimetableView view = (TimetableView) field(current, "pastelTimetable");
             check((Boolean) field(view, "outsideSemester"), "Expected holiday week");
             int today = (Integer) call(current, "currentSchoolDay", new Class<?>[0]);
             int selectedDay = (today + 2) % 7;
@@ -65,7 +65,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             String description = current.getString(R.string.view_cell_outside_term_desc, days[selectedDay]);
             View target = findDescription(grid, description);
             check(target != null && target.performLongClick(), "Holiday cell long click failed: " + description);
-            PastelCourseSheet sheet = (PastelCourseSheet) field(current, "activeEventEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet) field(current, "activeEventEditor");
             check(sheet != null && sheet.isShowing(), "Holiday long press did not open event editor");
             PersonalEvent draft = (PersonalEvent) field(sheet, "activeEventDraft");
             check(draft.dayMillis() == expected, "Holiday cell lost the selected date");
@@ -82,7 +82,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         android.app.Dialog[] renderDialog = {null};
         ViewGroup[] gridHolder = {null};
         List<Course> candidate = new ArrayList<>();
-        List<PdfCourseParser.ParsedCourse> reviewed = new ArrayList<>();
+        List<ParsedCourse> reviewed = new ArrayList<>();
         ui(() -> {
             String text = "Audit Math | 周一 | 1-2 | 1-16周 | Room A | Teacher A\n"
                     + "Audit English | 周一 | 1-2 | 1-16周 | Room B | Teacher B";
@@ -91,7 +91,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             List<Course> imported = new ArrayList<>();
             int firstTeachingDay = ScheduleDay.weekday(ScheduleDay.at(
                     (Long) call(current, "calendarStartMillis", new Class<?>[0])));
-            for (PdfCourseParser.ParsedCourse item : parsed.courses) {
+            for (ParsedCourse item : parsed.courses) {
                 Course c = new Course(); c.name=item.name; c.day=firstTeachingDay; c.period=item.period;
                 c.endPeriod=item.endPeriod; c.weeks=item.weeks; c.room=item.room; c.teacher=item.teacher;
                 imported.add(c);
@@ -99,15 +99,15 @@ public final class InteractionFixDeviceTest extends Instrumentation {
             ImportPlanner.Plan<Course> plan = ImportPlanner.plan(candidate, imported, 300, 200,
                     (c, staged, sequence) -> c.id = 900001L + sequence);
             reviewed.addAll(parsed.courses);
-            for (PdfCourseParser.ParsedCourse item : reviewed) item.day = firstTeachingDay;
+            for (ParsedCourse item : reviewed) item.day = firstTeachingDay;
             check(plan.result.imported == 2 && plan.result.skipped.isEmpty(), "Import now handles overlapping rows");
-            PastelTimetableView.Actions actions = (PastelTimetableView.Actions) java.lang.reflect.Proxy.newProxyInstance(
-                    PastelTimetableView.Actions.class.getClassLoader(), new Class[]{PastelTimetableView.Actions.class},
+            TimetableView.Actions actions = (TimetableView.Actions) java.lang.reflect.Proxy.newProxyInstance(
+                    TimetableView.Actions.class.getClassLoader(), new Class[]{TimetableView.Actions.class},
                     (proxy, method, args) -> { if (method.getName().equals("onCourses")) clicked[0] = (long[]) args[0]; return null; });
-            PastelTimetableView view = new PastelTimetableView(current, false, null, actions);
-            List<PastelTimetableView.Entry> entries = new ArrayList<>();
+            TimetableView view = new TimetableView(current, false, null, actions);
+            List<TimetableView.Entry> entries = new ArrayList<>();
             for (Course c : candidate) {
-                PastelTimetableView.Entry e = new PastelTimetableView.Entry();
+                TimetableView.Entry e = new TimetableView.Entry();
                 e.id=c.id; e.day=c.day; e.start=c.period; e.end=c.endPeriod; e.name=c.name;
                 e.room=c.room; e.color=0xFFE2E9FC; entries.add(e);
             }
@@ -171,7 +171,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
                 ui(() -> {
                     check((Long) field(current, "activeCourseDetailId") == candidate.get(chosen).id,
                             "Course picker opened the wrong detail");
-                    PastelCourseSheet detail = (PastelCourseSheet) field(current, "activeCourseDetail");
+                    CourseBottomSheet detail = (CourseBottomSheet) field(current, "activeCourseDetail");
                     check(detail != null && detail.isShowing(), "Selected course detail did not open");
                     detail.dismissForDestroy();
                 });
@@ -194,10 +194,10 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         course.id = 991810L; course.name = "Audit unsaved guard"; course.day = 0;
         course.period = 1; course.endPeriod = 1; course.weeks = "1-16";
         course.room = "A|B"; course.teacher = "C"; course.color = 0xFF446FA6;
-        PastelCourseSheet[] sheet = new PastelCourseSheet[1];
+        CourseBottomSheet[] sheet = new CourseBottomSheet[1];
         ui(() -> {
             call(current, "showPastelCourseEditor", new Class<?>[]{Course.class,int.class,int.class}, course,0,1);
-            sheet[0] = (PastelCourseSheet) field(current,"activeCourseEditor");
+            sheet[0] = (CourseBottomSheet) field(current,"activeCourseEditor");
             check(sheet[0] != null && sheet[0].isShowing(), "Course editor did not open");
             EditText[] inputs = (EditText[]) field(sheet[0],"activeCourseInputs");
             check("A|B".contentEquals(inputs[2].getText()) && "C".contentEquals(inputs[3].getText()), "Wrong baseline inputs");
@@ -209,7 +209,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         waitForIdleSync();
         ui(() -> check(sheet[0].isShowing(), "Cancel discard closed the course editor"));
         ui(() -> {
-            PastelCourseSheet restored = (PastelCourseSheet) field(current, "activeCourseEditor");
+            CourseBottomSheet restored = (CourseBottomSheet) field(current, "activeCourseEditor");
             check(restored != null && restored.isShowing(), "Dirty course editor was closed");
             ((BottomSheetDialog)field(restored,"mainDialog")).cancel();
             check(field(restored,"confirmation") != null, "Cancel discard lost the dirty baseline");
@@ -219,7 +219,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         status("PASS pipe-containing course changes prompt before discard; declining discard keeps the edited form");
         ui(() -> {
             call(current, "showPastelCourseEditor", new Class<?>[]{Course.class,int.class,int.class}, course,0,1);
-            PastelCourseSheet control = (PastelCourseSheet)field(current,"activeCourseEditor");
+            CourseBottomSheet control = (CourseBottomSheet)field(current,"activeCourseEditor");
             ((EditText[])field(control,"activeCourseInputs"))[2].setText("ordinary changed room");
             ((BottomSheetDialog)field(control,"mainDialog")).cancel();
             check(control.isShowing() && field(control,"confirmation") != null, "Ordinary dirty control failed");
@@ -282,7 +282,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         int[] tentative = new int[3];
         ui(() -> {
             call(current,"showPersonalEventEditor",new Class<?>[]{PersonalEvent.class},(Object)null);
-            PastelCourseSheet sheet = (PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet)field(current,"activeEventEditor");
             check(sheet != null,"Event editor absent");
             ((EditText[])field(sheet,"activeEventInputs"))[0].setText("Date picker audit draft");
             PersonalEvent draft = (PersonalEvent)field(sheet,"activeEventDraft");
@@ -302,7 +302,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         });
         recreate();
         ui(() -> {
-            PastelCourseSheet restored = (PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet restored = (CourseBottomSheet)field(current,"activeEventEditor");
             check(restored!=null && restored.isShowing(),"Parent event draft not restored");
             check("Date picker audit draft".contentEquals(((EditText[])field(restored,"activeEventInputs"))[0].getText()),"Event text lost");
             DatePicker picker = activeDatePicker();
@@ -316,20 +316,20 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         });
         waitForIdleSync();
         ui(() -> {
-            PastelCourseSheet sheet = (PastelCourseSheet) field(current, "activeEventEditor");
+            CourseBottomSheet sheet = (CourseBottomSheet) field(current, "activeEventEditor");
             PersonalEvent draft = (PersonalEvent) field(sheet,"activeEventDraft");
             check(draft.year==original[0] && draft.month==original[1] && draft.day==original[2], "Cancel date applied tentative date");
         });
         recreate();
         ui(() -> {
             check(activeDatePicker()==null, "Cancelled date picker revived");
-            PastelCourseSheet sheet=(PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet sheet=(CourseBottomSheet)field(current,"activeEventEditor");
             TextView choose=findText(((BottomSheetDialog)field(sheet,"mainDialog")).getWindow().getDecorView(),current.getString(R.string.sheet_pick_date));
             check(choose != null && choose.performClick(),"Date picker did not reopen");
         });
         waitForIdleSync();
         ui(() -> {
-            PastelCourseSheet sheet=(PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet sheet=(CourseBottomSheet)field(current,"activeEventEditor");
             DatePicker picker=activeDatePicker(); check(picker != null,"Reopened picker is not attached");
             picker.updateDate(tentative[0],tentative[1]-1,tentative[2]);
             ((android.app.DatePickerDialog)field(sheet,"activeEventDatePicker"))
@@ -337,7 +337,7 @@ public final class InteractionFixDeviceTest extends Instrumentation {
         });
         waitForIdleSync();
         ui(() -> {
-            PastelCourseSheet sheet=(PastelCourseSheet)field(current,"activeEventEditor");
+            CourseBottomSheet sheet=(CourseBottomSheet)field(current,"activeEventEditor");
             PersonalEvent draft=(PersonalEvent)field(sheet,"activeEventDraft");
             check(draft.year==tentative[0] && draft.month==tentative[1] && draft.day==tentative[2], "Confirm date did not apply selection");
             sheet.dismissForDestroy();

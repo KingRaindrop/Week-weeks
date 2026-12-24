@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="data_title">Data management</string>
+    <string name="data_subtitle">Back up, restore and export</string>
+    <string name="data_backup_group">Full backup</string>
+    <string name="data_backup_info">Includes courses, changes, events, reminders, periods, term, appearance and language. Save the file outside the app.</string>
+    <string name="data_backup">Create backup</string>
+    <string name="data_import">Restore from backup</string>
+    <string name="data_export_group">Export timetable</string>
+    <string name="data_export_info">Courses only. CSV contains regular classes. Image and calendar include changes and cancellations. The image shows the week starting %1$s.</string>
+    <string name="data_csv">Course list · CSV</string>
+    <string name="data_png">Selected week · PNG</string>
+    <string name="data_ics">Term calendar · ICS</string>
+    <string name="data_empty">No classes to export. Check the term and teaching weeks.</string>
+    <string name="data_protection">Use a password to restore on another device. Lost passwords cannot be recovered.</string>
+    <string name="data_password">Backup password</string>
+    <string name="data_repeat">Confirm password</string>
+    <string name="data_short">Enter at least 8 characters</string>
+    <string name="data_mismatch">Passwords do not match</string>
+    <string name="data_protect">Encrypt and save</string>
+    <string name="data_plain_warning">Anyone with an unencrypted file can read its contents.</string>
+    <string name="data_plain">Save without encryption</string>
+    <string name="data_clear_password">Clear both password fields to save without encryption.</string>
+    <string name="data_unlock_info">Enter the password used to create this backup.</string>
+    <string name="data_preview">Preview backup</string>
+    <string name="data_summary">Courses %1$d · Events %2$d\nChanges and cancellations %3$d\nPeriods per day %4$d\nTerm %5$s</string>
+    <string name="data_no_term">Not set</string>
+    <string name="data_overwrite">Restoring replaces local courses, events and settings and rebuilds reminders. Back up your current data first.</string>
+    <string name="data_confirm">Replace and restore</string>
+    <string name="data_wait">Processing file…</string>
+    <string name="data_saved">File saved</string>
+    <string name="data_restored">Data restored. Check reminder permissions in Settings.</string>
+    <string name="data_invalid">Cannot open this backup. Check the file and version. Your data has not changed.</string>
+    <string name="data_password_wrong">Wrong password or damaged file. Try again or cancel.</string>
+    <string name="data_restore_failed">Restore failed. Original data retained. Check available storage.</string>
+    <string name="data_export_failed">Export failed. Check your data and save location.</string>
+    <string name="data_picker_error">Cannot open the file picker or access this file.</string>
+    <string name="data_import_busy">Finish the timetable import first.</string>
+    <string name="data_set_term">Set the term dates in Settings before exporting an image or calendar.</string>
+    <string name="data_bad_weeks">Correct invalid course weeks before exporting.</string>
+    <string name="data_interrupted">File operation interrupted. Select the file again or restart the export.</string>
+    <string name="data_bad_schedule">Export stopped. Check and save the term dates and period times in Settings.</string>
+    <string name="data_bad_lesson_time">Export stopped. A lesson on %1$s has an invalid time in this time zone. Check the period times or reschedule the lesson.</string>
+    <string name="data_prepare_failed">Unable to prepare data on this device. Check storage and unlock the device. Existing data is unchanged.</string>
+</resources>

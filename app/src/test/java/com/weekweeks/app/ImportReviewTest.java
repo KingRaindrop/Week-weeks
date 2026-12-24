@@ -6,8 +6,8 @@ import java.util.Collections;
 import static org.junit.Assert.*;
 
 public class ImportReviewTest {
-    private static PdfCourseParser.ParsedCourse row(String title, String room, int period) {
-        PdfCourseParser.ParsedCourse item = new PdfCourseParser.ParsedCourse();
+    private static ParsedCourse row(String title, String room, int period) {
+        ParsedCourse item = new ParsedCourse();
         item.day = 0; item.period = item.endPeriod = period;
         item.name = title; item.room = room; item.weeks = "1-4周/9-12周";
         return item;
@@ -115,7 +115,7 @@ public class ImportReviewTest {
         saved.day = 1; saved.period = saved.endPeriod = 3;
         saved.name = "Moved";
         saved.changes.put(20300305, new LessonSchedule.Change(20300305, 20300304, 1, 1, "Lab"));
-        PdfCourseParser.ParsedCourse outside = row("Later", "", 5);
+        ParsedCourse outside = row("Later", "", 5);
         outside.weeks = "9-10";
         ImportFlowState flow = new ImportFlowState(Arrays.asList(row("A", "", 1), row("B", "", 1), outside), "PDF", null);
         ImportReview model = new ImportReview(flow, Collections.singletonList(saved), term, 10, 200, 60, null);

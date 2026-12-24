@@ -13,7 +13,7 @@
     <string name="view_empty_default">No courses yet. Long-press an empty cell to add one</string>
     <string name="view_title_timetable">Timetable</string>
     <string name="view_title_agenda">Agenda</string>
-    <string name="view_title_combined">Combined</string>
+    <string name="view_title_combined">Courses and events</string>
     <string name="view_title_cycle_desc">Current: %1$s. Switch to %2$s</string>
     <string name="view_import_timetable">Import timetable</string>
     <string name="view_switch_light">Switch to light mode</string>
@@ -34,9 +34,9 @@
     <string name="view_next_week">Next week</string>
     <string name="view_this_week">This week</string>
     <string name="view_this_week_short">Today</string>
-    <string name="view_pick_week_desc">Pick a date to view its week, including outside the term</string>
+    <string name="view_pick_week_desc">%1$s. Tap to pick a week, swipe left for next week or right for the previous week.</string>
     <string name="view_back_to_this_week">Back to this week</string>
-    <string name="view_tab_mine">Me</string>
+    <string name="view_tab_mine">My events</string>
     <string name="view_teaching_week">Teaching week</string>
     <string name="view_untitled_course">Untitled course</string>
     <string name="view_untitled_event">Untitled event</string>
@@ -55,7 +55,6 @@
     <string name="view_spoken_pair">%1$s %2$s</string>
     <string name="view_open_settings">Open Settings</string>
     <string name="view_add_course">Add course</string>
-    <string name="view_finished">Finished</string>
     <string name="view_add_event_button">+ Add event</string>
     <string name="view_add_event">Add event</string>
     <string name="view_event_badge">Event</string>
@@ -71,8 +70,6 @@
     <string name="view_toast_storage">Storage unavailable. Check Settings.</string>
     <string name="view_time_unset">Time not set</string>
     <string name="view_now_clock">Now %1$02d:%2$02d</string>
-    <string name="view_discard_title">Discard unsaved changes?</string>
-    <string name="view_discard_message">Your course changes haven\'t been saved. Leaving will discard them.</string>
     <string name="view_reminder_default_event">Event</string>
     <string name="view_reminder_default_course">Next class</string>
     <string name="view_reminder_title_event">Event reminder</string>

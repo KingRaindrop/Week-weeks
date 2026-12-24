@@ -41,32 +41,32 @@ final class ReminderTiming {
      */
     static String statusText(boolean event, long startAt, long endAt, long now) {
         if (startAt <= 0) {
-            return event ? UiLang.t("日程提醒", "日程提醒", "Event reminder")
-                    : UiLang.t("课程提醒", "課程提醒", "Course reminder");
+            return event ? UiLanguage.t("日程提醒", "日程提醒", "Event reminder")
+                    : UiLanguage.t("课程提醒", "課程提醒", "Course reminder");
         }
         if (endAt > startAt && now >= endAt) {
-            return event ? UiLang.t("已结束", "已結束", "Ended") : UiLang.t("已下课", "已下課", "Finished");
+            return event ? UiLanguage.t("已结束", "已結束", "Ended") : UiLanguage.t("已下课", "已下課", "Finished");
         }
         if (now > startAt) {
-            return event ? UiLang.t("已开始", "已開始", "Started") : UiLang.t("已上课", "已上課", "In class");
+            return event ? UiLanguage.t("已开始", "已開始", "Started") : UiLanguage.t("已上课", "已上課", "In class");
         }
         if (now == startAt) {
-            return event ? UiLang.t("现在开始", "現在開始", "Starting now")
-                    : UiLang.t("现在上课", "現在上課", "Class starts now");
+            return event ? UiLanguage.t("现在开始", "現在開始", "Starting now")
+                    : UiLanguage.t("现在上课", "現在上課", "Class starts now");
         }
         long remaining = startAt - now;
         long minutes = remaining / 60_000L + (remaining % 60_000L == 0 ? 0 : 1);
         if (event) {
             long days = minutes / 1440, hours = minutes / 60, rest = minutes % 60;
             String duration = minutes % 1440 == 0
-                    ? UiLang.t(days + " 天", days + " 天", days + (days == 1 ? " day" : " days"))
-                    : rest == 0 ? UiLang.t(hours + " 小时", hours + " 小時", hours + " hr")
-                    : hours > 0 ? UiLang.t(hours + " 小时 " + rest + " 分钟", hours + " 小時 " + rest + " 分鐘",
+                    ? UiLanguage.t(days + " 天", days + " 天", days + (days == 1 ? " day" : " days"))
+                    : rest == 0 ? UiLanguage.t(hours + " 小时", hours + " 小時", hours + " hr")
+                    : hours > 0 ? UiLanguage.t(hours + " 小时 " + rest + " 分钟", hours + " 小時 " + rest + " 分鐘",
                             hours + " hr " + rest + " min")
-                    : UiLang.t(minutes + " 分钟", minutes + " 分鐘", minutes + " min");
-            return UiLang.t(duration + "后开始", duration + "後開始", "Starts in " + duration);
+                    : UiLanguage.t(minutes + " 分钟", minutes + " 分鐘", minutes + " min");
+            return UiLanguage.t(duration + "后开始", duration + "後開始", "Starts in " + duration);
         }
-        return UiLang.t("距离上课还有 " + minutes + " 分钟", "距離上課還有 " + minutes + " 分鐘",
+        return UiLanguage.t("距离上课还有 " + minutes + " 分钟", "距離上課還有 " + minutes + " 分鐘",
                 "Class starts in " + minutes + " min");
     }
 }

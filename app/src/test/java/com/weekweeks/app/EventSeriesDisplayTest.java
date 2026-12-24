@@ -3,6 +3,7 @@ package com.weekweeks.app;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.TimeZone;
 
 import static org.junit.Assert.*;
@@ -31,6 +32,92 @@ public class EventSeriesDisplayTest {
 
     private static EventSeries.MineRows mine(long now, PersonalEvent... events) {
         return new EventSeries.MineRows(Arrays.asList(events), now);
+    }
+
+    @Test public void deleteOneOffOrWholeSeriesOnlyStagesTheChosenId() {
+        PersonalEvent single = event(MONDAY), series = mondays();
+        series.changes.put(NEXT_MONDAY, null);
+        List<PersonalEvent> saved = Arrays.asList(single, series);
+        assertEquals(Arrays.asList(series), EventSeries.afterDeletion(saved, single));
+        assertEquals(Arrays.asList(single), EventSeries.afterDeletion(saved, series));
+        assertNull(EventSeries.afterDeletion(saved, event(20261225)));
+        assertEquals(2, saved.size());
+    }
+
+    @Test public void deletingAMovedOccurrenceKeepsTheOtherOccurrenceOnItsDisplayDate() {
+        PersonalEvent series = mondays();
+        series.until = 20261221;
+        series.changes.put(NEXT_MONDAY, event(20261221));
+        PersonalEvent moved = EventSeries.occurrence(series, NEXT_MONDAY);
+        List<PersonalEvent> next = EventSeries.afterDeletion(Arrays.asList(series), moved);
+        assertNotSame(series, next.get(0));
+        assertNotNull(EventSeries.occurrence(series, NEXT_MONDAY));
+        assertNull(EventSeries.occurrence(next.get(0), NEXT_MONDAY));
+        assertNotNull(EventSeries.occurrence(next.get(0), 20261221));
+        assertEquals(1, EventSeries.between(next.get(0), 20261221, 20261221).size());
+        assertNull(EventSeries.afterDeletion(next, moved));
+    }
+
+    @Test public void staleDeletionCannotExpandToTheEntireSeriesOrMutateAOneOff() {
+        PersonalEvent series = mondays(), single = event(SATURDAY);
+        PersonalEvent item = EventSeries.occurrence(series, NEXT_MONDAY);
+        assertNull(EventSeries.afterDeletion(Arrays.asList(series), single));
+        assertNull(EventSeries.afterDeletion(Arrays.asList(single), item));
+        series.weekdays = 2;
+        assertNull(EventSeries.afterDeletion(Arrays.asList(series), item));
+        assertTrue(series.changes.isEmpty());
+    }
+
+    @Test public void undoReinsertsTheDeletedRowAtItsOriginalPositionButCannotRunTwice() {
+        PersonalEvent single = event(MONDAY), series = mondays(), tail = event(20261222);
+        series.changes.put(NEXT_MONDAY, null);
+        List<PersonalEvent> original = Arrays.asList(single, series, tail);
+        for (int i = 0; i < original.size(); i++) {
+            PersonalEvent target = original.get(i);
+            List<PersonalEvent> current = EventSeries.afterDeletion(original, target);
+            EventUndo undo = new EventUndo(target, i, target, "revision", 5000);
+            List<PersonalEvent> restored = undo.restore(current, new String("revision"), 4999);
+            assertEquals(original, restored);
+            assertEquals(2, current.size());
+            assertNull(undo.restore(restored, "revision", 4999));
+        }
+    }
+
+    @Test public void undoRequiresAnUnchangedReadableRevisionAndAnUnexpiredWindow() {
+        PersonalEvent series = mondays();
+        PersonalEvent target = EventSeries.occurrence(series, NEXT_MONDAY);
+        List<PersonalEvent> current = EventSeries.afterDeletion(Arrays.asList(series), target);
+        EventUndo undo = new EventUndo(series, 0, target, "revision", 5000);
+        assertNull(undo.restore(current, "revision", 5000));
+        assertNull(undo.restore(current, "later edit", 1));
+        assertNull(undo.restore(current, null, 1));
+        assertNull(undo.restore(Arrays.asList(series), "revision", 1));
+        List<PersonalEvent> next = undo.restore(current, "revision", 4999);
+        assertTrue(next.get(0).changes.isEmpty());
+        assertNull(undo.restore(next, "revision", 4999));
+        assertNull(EventSeries.occurrence(current.get(0), NEXT_MONDAY));
+        assertEquals(10, EventSeries.occurrence(next.get(0), NEXT_MONDAY).remindMinutes);
+    }
+
+    @Test public void undoMovedOccurrenceRestoresItsOwnReminderWithoutTouchingTheOtherDate() {
+        PersonalEvent series = mondays();
+        series.until = 20261228;
+        PersonalEvent moved = event(20261221);
+        moved.remindMinutes = 45; moved.note = "QA exception"; moved.showInTimetable = false;
+        series.changes.put(NEXT_MONDAY, moved);
+        series.changes.put(20261228, null);
+        PersonalEvent target = EventSeries.occurrence(series, NEXT_MONDAY);
+        EventUndo undo = new EventUndo(series, 0, target, "revision", 5000);
+        PersonalEvent reread = EventSeries.afterDeletion(Arrays.asList(series), target).get(0).copy();
+        PersonalEvent result = undo.restore(Arrays.asList(reread), "revision", 1000).get(0);
+        assertEquals(2, EventSeries.between(result, 20261221, 20261221).size());
+        PersonalEvent exception = EventSeries.occurrence(result, NEXT_MONDAY);
+        assertEquals(45, exception.remindMinutes);
+        assertEquals("QA exception", exception.note);
+        assertFalse(exception.showInTimetable);
+        assertEquals(10, EventSeries.occurrence(result, 20261221).remindMinutes);
+        assertNull(EventSeries.occurrence(result, 20261228));
+        assertNull(EventSeries.occurrence(reread, NEXT_MONDAY));
     }
 
     @Test public void saturdayStartWithFirstActualDateNextWeekDoesNotLandOnAnEmptyWeek() {

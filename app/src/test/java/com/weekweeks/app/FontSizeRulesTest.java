@@ -1,5 +1,7 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.theme.FontSizeRules;
+
 import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 

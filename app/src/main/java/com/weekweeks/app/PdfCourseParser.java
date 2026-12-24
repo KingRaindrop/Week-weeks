@@ -32,16 +32,6 @@ final class PdfCourseParser {
         }
     }
 
-    static final class ParsedCourse {
-        int day;
-        int period;
-        int endPeriod = 1;
-        String name = "";
-        String weeks = "";
-        String room = "";
-        String teacher = "";
-    }
-
     static final class PdfTextItem {
         final double x;
         final double y;
@@ -112,7 +102,7 @@ final class PdfCourseParser {
 
     private static List<PdfTextItem> extractAllPdfText(byte[] pdfBytes, int maxStreamBytes) throws ImportException {
         if (pdfBytes.length < 8 || pdfBytes[0] != '%' || pdfBytes[1] != 'P' || pdfBytes[2] != 'D' || pdfBytes[3] != 'F') {
-            throw new ImportException(UiLang.t("选择的文件不是有效 PDF", "選擇的檔案不是有效的 PDF",
+            throw new ImportException(UiLanguage.t("选择的文件不是有效 PDF", "選擇的檔案不是有效的 PDF",
                     "The selected file is not a valid PDF"));
         }
 
@@ -148,7 +138,7 @@ final class PdfCourseParser {
                 byte[] stream = inflateOrRaw(rawStream, maxStreamBytes);
                 parsedBytes += stream.length;
                 if (parsedBytes > maxStreamBytes) {
-                    throw new ImportException(UiLang.t("PDF 内容过大，已拒绝导入",
+                    throw new ImportException(UiLanguage.t("PDF 内容过大，已拒绝导入",
                             "PDF 內容過大，已拒絕匯入", "PDF content is too large to import"));
                 }
                 decodedTextChars += parsePdfTextItems(stream, textItems, streamStart,
@@ -158,7 +148,7 @@ final class PdfCourseParser {
         }
 
         if (textItems.isEmpty()) {
-            throw new ImportException(UiLang.t("PDF 中没有可解析的文字课程表",
+            throw new ImportException(UiLanguage.t("PDF 中没有可解析的文字课程表",
                     "PDF 中沒有可解析的文字課表", "No text timetable found in this PDF"));
         }
 
@@ -168,7 +158,7 @@ final class PdfCourseParser {
     private static byte[] inflateOrRaw(byte[] rawStream, int maxStreamBytes) throws ImportException {
         try {
             return readWithLimit(new InflaterInputStream(new ByteArrayInputStream(rawStream)), maxStreamBytes,
-                    UiLang.t("PDF 压缩内容过大，已拒绝导入", "PDF 壓縮內容過大，已拒絕匯入",
+                    UiLanguage.t("PDF 压缩内容过大，已拒绝导入", "PDF 壓縮內容過大，已拒絕匯入",
                             "Compressed PDF content is too large to import"));
         } catch (ImportException error) {
             throw error;
@@ -523,7 +513,8 @@ final class PdfCourseParser {
         return block.toString();
     }
 
-    private static final Pattern WEEK_FRAGMENT = Pattern.compile("[0-9\\s周週单双單雙()（）,，;；、/／及和~～—–至到\\-]+");
+    // Wrapped ordinal ranges (e.g. “第6-8周”) are metadata, not the start of another title.
+    private static final Pattern WEEK_FRAGMENT = Pattern.compile("[0-9\\s第周週次单双單雙()（）\\[\\],，;；、/／及和~～〜—–至到\\-]+");
 
     private static boolean looksLikeCourseNameLine(String text) {
         String value = text.trim();

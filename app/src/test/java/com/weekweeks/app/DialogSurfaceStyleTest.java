@@ -25,12 +25,16 @@ public class DialogSurfaceStyleTest {
         assertFalse(helper.contains("setCanceledOnTouchOutside("));
     }
 
-    @Test public void bothDarkDialogPathsAndEditorOverrideUseInsetSafeStyling() throws Exception {
+    @Test public void darkDialogsAndCourseSheetRespectTheirWindowSurfaces() throws Exception {
         String main = source("MainActivity");
         String reminder = source("ReminderStatusDialog");
         String settings = source("SettingsDialogStyle");
+        String sheet = source("CourseBottomSheet");
         assertTrue(main.contains("DialogSurfaceStyle.apply(dialog,\n                    roundedSurface(DarkUiPalette.DIALOG_SURFACE"));
-        assertTrue(main.contains("dialog.getWindow().setBackgroundDrawable(editorStyle.getBackground())"));
+        assertTrue(sheet.contains("root.setBackground(layered)"));
+        assertTrue(sheet.contains("window.setNavigationBarColor(sheetBg)"));
+        assertTrue(sheet.contains("controller.setAppearanceLightNavigationBars(!dark)"));
+        assertFalse(sheet.contains("getWindow().setBackgroundDrawable("));
         assertTrue(reminder.contains("style.apply(alert)"));
         assertTrue(settings.contains(".setBackgroundInsetStart(inset).setBackgroundInsetEnd(inset)"));
         assertFalse(settings.contains("setBackgroundDrawable("));

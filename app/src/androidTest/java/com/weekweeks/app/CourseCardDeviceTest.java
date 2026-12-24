@@ -69,12 +69,12 @@ public class CourseCardDeviceTest extends Instrumentation {
             assertEquals("mist container", DarkUiPalette.tint(pair[1]), theme.tint);
             assertEquals("hero start", DarkUiPalette.heroStart(pair[1]), theme.heroStart);
             assertEquals("hero end", DarkUiPalette.heroEnd(pair[1]), theme.heroEnd);
-            PastelTimetableView view = new PastelTimetableView(context, true, theme, null);
+            TimetableView view = new TimetableView(context, true, theme, null);
             assertEquals("neutral background", DarkUiPalette.BACKGROUND, (Integer)field(view, "background"));
             assertEquals("neutral surface", DarkUiPalette.SURFACE, (Integer)field(view, "surface"));
-            PastelCourseSheet sheet = new PastelCourseSheet(context, true, theme);
+            CourseBottomSheet sheet = new CourseBottomSheet(context, true, theme);
             assertEquals("sheet surface", DarkUiPalette.SURFACE, (Integer)field(sheet, "sheetBg"));
-            Method button = PastelCourseSheet.class.getDeclaredMethod("primaryButton", String.class, int.class);
+            Method button = CourseBottomSheet.class.getDeclaredMethod("primaryButton", String.class, int.class);
             button.setAccessible(true);
             TextView b = (TextView)button.invoke(sheet, "Save", theme.accent);
             assertTrue("button contrast", CoursePalette.contrast(b.getCurrentTextColor(), theme.accent) >= 4.5);
@@ -90,15 +90,15 @@ public class CourseCardDeviceTest extends Instrumentation {
         config.fontScale = scale; config.setLocale(Locale.forLanguageTag(language));
         Context context = base.createConfigurationContext(config);
         int[] calls = new int[2];
-        PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                PastelTimetableView.Actions.class.getClassLoader(), new Class[]{PastelTimetableView.Actions.class},
+        TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                TimetableView.Actions.class.getClassLoader(), new Class[]{TimetableView.Actions.class},
                 (p, m, a) -> { if (m.getName().equals("onCourse")) calls[0]++; if (m.getName().equals("onEditCourse")) calls[1]++; return null; });
-        PastelTimetableView view = new PastelTimetableView(context, dark, null, actions);
-        PastelTimetableView.Entry e = new PastelTimetableView.Entry();
+        TimetableView view = new TimetableView(context, dark, null, actions);
+        TimetableView.Entry e = new TimetableView.Entry();
         e.id = 71; e.day = 0; e.start = 1; e.end = periods; e.color = 0xFF446FA6;
         e.name = "Long course 高等数学与线性代数"; e.room = "Long room 教学大楼A101";
         e.teacherLabel = teacher ? "Professor 张老师" : "";
-        ((List<PastelTimetableView.Entry>)field(view, "entries")).add(e);
+        ((List<TimetableView.Entry>)field(view, "entries")).add(e);
         List<String> times = (List<String>)field(view, "times"); times.clear();
         for (int i = 0; i < 11; i++) times.add("08:00–08:45");
         set(view, "dayDateMillis", new long[]{946684800000L,946771200000L,946857600000L,946944000000L,947030400000L,947116800000L,947203200000L});
@@ -113,7 +113,7 @@ public class CourseCardDeviceTest extends Instrumentation {
         String key = dark+"/"+scale+"/"+language+"/"+width+"/"+periods+"/"+teacher+"/"+finished;
         checkBounds(card, card.getHeight()-card.getPaddingBottom(), key);
         assertTrue(key, finished == card.getContentDescription().toString().contains(context.getString(R.string.course_finished_label)));
-        Method badgeFactory = PastelTimetableView.class.getDeclaredMethod("finishedBadge", PastelTimetableView.Entry.class, boolean.class);
+        Method badgeFactory = TimetableView.class.getDeclaredMethod("finishedBadge", TimetableView.Entry.class, boolean.class);
         badgeFactory.setAccessible(true);
         TextView badge = (TextView)badgeFactory.invoke(view, e, false);
         badge.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

@@ -315,6 +315,7 @@ final class ReminderDiagnostics {
     }
 
     static Intent appNotificationSettings(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return appDetailsSettings(context);
         return new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
     }
     static Intent channelSettings(Context context) {

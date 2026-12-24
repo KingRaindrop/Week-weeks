@@ -28,7 +28,7 @@ final class EventStorageIsolationDeviceChecks {
         Activity activity = instrumentation.startActivitySync(new Intent(instrumentation.getTargetContext(),
                 MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         Dialog[] window = {null};
-        PastelCourseSheet[] editor = {null};
+        CourseBottomSheet[] editor = {null};
         try {
             instrumentation.waitForIdleSync();
             verifyEventEntrypoints(instrumentation, activity, window);
@@ -52,20 +52,20 @@ final class EventStorageIsolationDeviceChecks {
             throws Throwable {
         int[] addEvent = {0}, addCourse = {0};
         long[] selectedDate = {Long.MIN_VALUE};
-        PastelTimetableView[] view = {null};
+        TimetableView[] view = {null};
         Calendar day = Calendar.getInstance();
         day.clear(); day.set(2026, Calendar.AUGUST, 17); // Monday, fictional holiday week.
         long[] dates = AgendaDates.weekdays(day.getTimeInMillis());
         ui(test, () -> {
-            PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                    PastelTimetableView.Actions.class.getClassLoader(),
-                    new Class<?>[]{PastelTimetableView.Actions.class}, (proxy, method, args) -> {
+            TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                    TimetableView.Actions.class.getClassLoader(),
+                    new Class<?>[]{TimetableView.Actions.class}, (proxy, method, args) -> {
                         if ("onAddEvent".equals(method.getName())) addEvent[0]++;
                         if ("onAdd".equals(method.getName())) addCourse[0]++;
                         if ("onAddEventOnDate".equals(method.getName())) selectedDate[0] = (Long) args[0];
                         return null;
                     });
-            view[0] = new PastelTimetableView(activity, false, null, actions);
+            view[0] = new TimetableView(activity, false, null, actions);
             bind(view[0], true, true);
             view[0].setEvents(Collections.emptyList(), null, dates);
             window[0] = new Dialog(activity);
@@ -109,7 +109,7 @@ final class EventStorageIsolationDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void bind(PastelTimetableView view, boolean courseLocked, boolean holiday) {
+    private static void bind(TimetableView view, boolean courseLocked, boolean holiday) {
         view.bind(Collections.emptyList(), Arrays.asList("08:00-08:45", "08:55-09:40"),
                 "Audit week", true, true, true, null, "", "", courseLocked, holiday);
     }
@@ -126,7 +126,7 @@ final class EventStorageIsolationDeviceChecks {
                 courseLock.setBoolean(activity, true);
                 eventLock.setBoolean(activity, false);
                 open.invoke(activity, new Object[]{null});
-                PastelCourseSheet editor = (PastelCourseSheet) activeEditor.get(activity);
+                CourseBottomSheet editor = (CourseBottomSheet) activeEditor.get(activity);
                 check(editor != null && editor.isShowing(), "Healthy event storage must remain editable");
                 editor.dismissForDestroy();
             });
@@ -139,7 +139,7 @@ final class EventStorageIsolationDeviceChecks {
             });
         } finally {
             ui(test, () -> {
-                PastelCourseSheet editor = (PastelCourseSheet) activeEditor.get(activity);
+                CourseBottomSheet editor = (CourseBottomSheet) activeEditor.get(activity);
                 if (editor != null) editor.dismissForDestroy();
                 courseLock.setBoolean(activity, oldCourse);
                 eventLock.setBoolean(activity, oldEvent);
@@ -148,14 +148,14 @@ final class EventStorageIsolationDeviceChecks {
         }
     }
 
-    private static void verifyEventScroll(Instrumentation test, Activity activity, PastelCourseSheet[] editor)
+    private static void verifyEventScroll(Instrumentation test, Activity activity, CourseBottomSheet[] editor)
             throws Throwable {
         PersonalEvent event = new PersonalEvent();
         event.year = 2026; event.month = 12; event.day = 1;
         event.title = "Audit event scroll"; event.startMinutes = 600;
         Bundle[] state = {null};
         ui(test, () -> {
-            editor[0] = new PastelCourseSheet(activity, false, null);
+            editor[0] = new CourseBottomSheet(activity, false, null);
             editor[0].showEventEditor(false, event.copy(), ignored -> {
                 throw new AssertionError("Scroll regression must never save an event");
             }, null);
@@ -163,7 +163,7 @@ final class EventStorageIsolationDeviceChecks {
         });
         awaitScrollableEditor(test, editor);
         ui(test, () -> {
-            NestedScrollView scroll = (NestedScrollView) field(PastelCourseSheet.class, "activeEventScroll").get(editor[0]);
+            NestedScrollView scroll = (NestedScrollView) field(CourseBottomSheet.class, "activeEventScroll").get(editor[0]);
             scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
             check(scroll.getScrollY() > 0, "Laid-out constrained event form must actually scroll");
             int selectedOffset = scroll.getScrollY();
@@ -173,7 +173,7 @@ final class EventStorageIsolationDeviceChecks {
         });
         test.waitForIdleSync();
         ui(test, () -> {
-            editor[0] = new PastelCourseSheet(activity, false, null);
+            editor[0] = new CourseBottomSheet(activity, false, null);
             editor[0].showEventEditor(false, event.copy(), ignored -> {
                 throw new AssertionError("Restoring scroll must never save an event");
             }, null, state[0], null);
@@ -181,7 +181,7 @@ final class EventStorageIsolationDeviceChecks {
         });
         awaitScrollableEditor(test, editor);
         ui(test, () -> {
-            NestedScrollView scroll = (NestedScrollView) field(PastelCourseSheet.class, "activeEventScroll").get(editor[0]);
+            NestedScrollView scroll = (NestedScrollView) field(CourseBottomSheet.class, "activeEventScroll").get(editor[0]);
             check(scroll.getScrollY() == state[0].getInt("scroll"), "Restored event form jumped to the top");
             editor[0].dismissForDestroy();
             editor[0] = null;
@@ -189,21 +189,21 @@ final class EventStorageIsolationDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void constrainEditorWindow(Activity activity, PastelCourseSheet editor) throws Exception {
-        Dialog dialog = (Dialog) field(PastelCourseSheet.class, "activeEventDialog").get(editor);
+    private static void constrainEditorWindow(Activity activity, CourseBottomSheet editor) throws Exception {
+        Dialog dialog = (Dialog) field(CourseBottomSheet.class, "activeEventDialog").get(editor);
         int height = Math.round(440 * activity.getResources().getDisplayMetrics().density);
         dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                 Math.min(height, activity.getResources().getDisplayMetrics().heightPixels));
         dialog.getWindow().setGravity(Gravity.CENTER);
     }
 
-    private static void awaitScrollableEditor(Instrumentation test, PastelCourseSheet[] editor) throws Throwable {
+    private static void awaitScrollableEditor(Instrumentation test, CourseBottomSheet[] editor) throws Throwable {
         long deadline = SystemClock.uptimeMillis() + 5000;
         boolean[] ready = {false};
         int[] dimensions = {0, 0};
         do {
             ui(test, () -> {
-                NestedScrollView scroll = (NestedScrollView) field(PastelCourseSheet.class, "activeEventScroll").get(editor[0]);
+                NestedScrollView scroll = (NestedScrollView) field(CourseBottomSheet.class, "activeEventScroll").get(editor[0]);
                 dimensions[0] = scroll.getHeight();
                 dimensions[1] = scroll.getChildCount() == 0 ? 0 : scroll.getChildAt(0).getHeight();
                 ready[0] = scroll.isAttachedToWindow() && dimensions[0] > 0 && dimensions[1] > dimensions[0]

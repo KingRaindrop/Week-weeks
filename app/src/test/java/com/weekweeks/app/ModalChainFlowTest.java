@@ -25,7 +25,6 @@ public class ModalChainFlowTest {
     @Test public void everyPrimaryDialogClaimsOwnershipBeforeShowing() throws Exception {
         String activity = source("MainActivity.java");
         String[][] owned = {
-                {"private void showCourseDialog(", "classic_course"},
                 {"private void confirmRandomizeCourseColors(", "randomize_colors"},
                 {"private void showFontDialog(", "font"},
                 {"private void showLanguageDialog(", "language"},
@@ -34,6 +33,7 @@ public class ModalChainFlowTest {
                 {"private void showNextReminderPopup(", "reminder_popup"},
                 {"private void showRemindersDisabledDialog(", "reminders_off"},
                 {"private void confirmDeleteCurrentConfiguration(", "delete_config"},
+                {"private void confirmEventDeletion(", "delete_event"},
                 {"private void showCalendarImportDialog(", "calendar_"},
                 {"private void showImportReview(", "import_review"},
                 {"private void showImportResult(", "import_result"},
@@ -48,6 +48,22 @@ public class ModalChainFlowTest {
         assertFalse("legacy draft tracker replaced owner dismiss listeners", activity.contains("trackSettingsDraft("));
         assertTrue(method(activity, "private void showOwnedSettingsDialog(")
                 .contains("showOwnedDialog(token, dialog, false, cleanup, successor)"));
+    }
+
+    @Test public void oldCourseDraftsResumeThroughTheSameOwnedSheet() throws Exception {
+        String activity = source("MainActivity.java");
+        String sheet = source("CourseBottomSheet.java");
+        assertTrue(activity.contains("pendingCourseRestore = CourseBottomSheet.restoreClassicDraft("));
+        assertTrue(activity.contains("showPastelCourseEditor(course, selectedDay, 1)"));
+        String editor = method(activity, "private void openPastelCourseEditor(");
+        assertTrue(editor.contains("if (!mayOpenModal()) return;"));
+        assertTrue(editor.contains("newModalSheet()"));
+        assertTrue(editor.contains("Bundle restored = pendingCourseRestore;"));
+        assertTrue(editor.contains("sheet.showEditor("));
+        String present = method(sheet, "private void present(");
+        assertTrue(present.indexOf("coordinator.tryAcquire(") >= 0);
+        assertTrue(present.indexOf("coordinator.tryAcquire(") < present.indexOf("dialog.show()"));
+        assertTrue(present.contains("coordinator.dismissed("));
     }
 
     @Test public void backgroundResultsWaitForIdleInsteadOfCoveringAWindow() throws Exception {
@@ -82,7 +98,7 @@ public class ModalChainFlowTest {
                 submit.contains("parsedAndShowCourses("));
         assertTrue(submit.contains("importFlow = new ImportFlowState(result.courses,"));
         assertTrue(paste.contains("}, this::resumeImportFlow)"));
-        String sheet = source("PastelCourseSheet.java");
+        String sheet = source("CourseBottomSheet.java");
         assertTrue(sheet.contains("if (onAccepted != null) switchSheet(dialog, onAccepted);"));
     }
 

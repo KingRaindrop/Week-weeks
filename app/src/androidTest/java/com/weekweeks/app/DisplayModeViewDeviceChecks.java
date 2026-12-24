@@ -8,8 +8,11 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -31,13 +34,13 @@ final class DisplayModeViewDeviceChecks {
         Activity activity = test.startActivitySync(new Intent(test.getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         Dialog[] dialog = {null};
-        PastelTimetableView[] view = {null};
+        TimetableView[] view = {null};
         int[] eventAdds = {0}, courseAdds = {0}, eventOpens = {0};
         long[] selectedDate = {Long.MIN_VALUE};
-        PastelTimetableView.Entry course = new PastelTimetableView.Entry();
+        TimetableView.Entry course = new TimetableView.Entry();
         course.id = 91001; course.name = "Audit mode course"; course.day = 1;
         course.start = 1; course.end = 2; course.room = "Audit room";
-        PastelTimetableView.EventEntry event = new PastelTimetableView.EventEntry();
+        TimetableView.EventEntry event = new TimetableView.EventEntry();
         event.id = 92001; event.title = "Audit mode event"; event.day = 1;
         event.startMinutes = 600; event.time = "10:00"; event.endMillis = Long.MAX_VALUE;
         Calendar monday = Calendar.getInstance();
@@ -46,16 +49,16 @@ final class DisplayModeViewDeviceChecks {
         try {
             test.waitForIdleSync();
             ui(test, () -> {
-                PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                        PastelTimetableView.Actions.class.getClassLoader(),
-                        new Class<?>[]{PastelTimetableView.Actions.class}, (proxy, method, args) -> {
+                TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                        TimetableView.Actions.class.getClassLoader(),
+                        new Class<?>[]{TimetableView.Actions.class}, (proxy, method, args) -> {
                             if ("onAddEvent".equals(method.getName())) eventAdds[0]++;
                             if ("onAdd".equals(method.getName())) courseAdds[0]++;
                             if ("onEvent".equals(method.getName())) eventOpens[0]++;
                             if ("onAddEventOnDate".equals(method.getName())) selectedDate[0] = (Long) args[0];
                             return null;
                         });
-                view[0] = new PastelTimetableView(activity, false, null, actions);
+                view[0] = new TimetableView(activity, false, null, actions);
                 bind(view[0], course, false, false);
                 view[0].setEvents(Collections.singletonList(event), null, dates);
                 dialog[0] = new Dialog(activity);
@@ -73,7 +76,7 @@ final class DisplayModeViewDeviceChecks {
             Bundle result = new Bundle();
             result.putString("stream", "PASS display-mode UI: grid/list filtering, empty states, mode-safe "
                     + "actions, course-lock isolation, retained layout, Mine visibility/restoration, "
-                    + "and 280dp/200% font add icons in light and dark themes.\n");
+                    + "and 280dp/200% add icons, two-line weekday headers and horizontal drags in both themes.\n");
             test.sendStatus(0, result);
         } finally {
             ui(test, () -> {
@@ -84,11 +87,17 @@ final class DisplayModeViewDeviceChecks {
         }
     }
 
-    private static void verifyWeekLayouts(Instrumentation test, Activity activity, PastelTimetableView view,
-                                         PastelTimetableView.Entry course, PastelTimetableView.EventEntry event,
+    private static void verifyWeekLayouts(Instrumentation test, Activity activity, TimetableView view,
+                                         TimetableView.Entry course, TimetableView.EventEntry event,
                                          long[] dates, long[] selectedDate, int[] eventOpens) throws Throwable {
         ui(test, () -> {
             View grid = (View) field("grid").get(view);
+            View hero = (View) field("heroFrame").get(view);
+            check(hero.isClickable() && hero.isLongClickable(), "Course overview actions missing");
+            bind(view, null, false, false);
+            check(!hero.isClickable() && !hero.isLongClickable() && hero.getContentDescription() == null,
+                    "An empty hero must not advertise unavailable course actions");
+            bind(view, course, false, false);
             check(findText(grid, course.name) != null && findText(grid, event.title) != null,
                     "Default Combined mode must show both types in week view");
             view.setDisplayMode(DisplayMode.TIMETABLE);
@@ -124,8 +133,8 @@ final class DisplayModeViewDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void verifyListLayouts(Instrumentation test, Activity activity, PastelTimetableView view,
-                                         PastelTimetableView.Entry course, PastelTimetableView.EventEntry event,
+    private static void verifyListLayouts(Instrumentation test, Activity activity, TimetableView view,
+                                         TimetableView.Entry course, TimetableView.EventEntry event,
                                          long[] dates, int[] eventAdds) throws Throwable {
         ui(test, () -> {
             view.showAgenda();
@@ -167,7 +176,7 @@ final class DisplayModeViewDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void verifyOutsideSemester(Instrumentation test, Activity activity, PastelTimetableView view,
+    private static void verifyOutsideSemester(Instrumentation test, Activity activity, TimetableView view,
                                               long[] dates, long[] selectedDate, int[] courseAdds,
                                               int[] eventAdds) throws Throwable {
         ui(test, () -> {
@@ -200,15 +209,15 @@ final class DisplayModeViewDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void verifyMine(Instrumentation test, Activity activity, PastelTimetableView view) throws Throwable {
-        int[] adds = {0}, settings = {0};
-        PastelCourseSheet.MinePage[] mine = {null};
+    private static void verifyMine(Instrumentation test, Activity activity, TimetableView view) throws Throwable {
+        int[] adds = {0}, settings = {0}, deletions = {0};
+        MyEventsPage.Controller[] mine = {null};
         PersonalEvent event = new PersonalEvent();
         event.id = 93001; event.year = 2027; event.month = 1; event.day = 18;
         event.startMinutes = 600; event.title = "Audit Mine mode event";
         ui(test, () -> {
-            mine[0] = new PastelCourseSheet(activity, false, null).minePage(
-                    () -> adds[0]++, ignored -> { }, () -> settings[0]++);
+            mine[0] = new MyEventsPage(activity, false, null).create(
+                    () -> adds[0]++, ignored -> { }, ignored -> deletions[0]++, () -> settings[0]++);
             mine[0].setEvents(Collections.singletonList(event));
             view.setMinePage(mine[0].view);
             view.setMineSelected(true);
@@ -216,6 +225,8 @@ final class DisplayModeViewDeviceChecks {
         test.waitForIdleSync();
         ui(test, () -> {
             check(findText(mine[0].view, event.title) != null, "Mine event did not bind");
+            View row = mine[0].view.findViewWithTag(Long.valueOf(event.id));
+            check(row != null && row.performLongClick() && deletions[0] == 1, "Mine long press was not forwarded");
             View add = findDescription(mine[0].view, activity.getString(R.string.sheet_add_event));
             check(add != null, "Mine add-event action is missing");
             mine[0].setDisplayMode(DisplayMode.TIMETABLE);
@@ -228,6 +239,8 @@ final class DisplayModeViewDeviceChecks {
                     "Mine gives no explanation for hidden events");
             add.performClick();
             check(adds[0] == 0, "A stale Mine add button bypassed Timetable mode");
+            row.performLongClick();
+            check(deletions[0] == 1, "A stale Mine row could request deletion in Timetable mode");
             View settingsRow = findDescription(mine[0].view, activity.getString(R.string.sheet_label_with_sub,
                     activity.getString(R.string.sheet_settings), activity.getString(R.string.sheet_settings_sub)));
             check(settingsRow != null && settingsRow.performClick() && settings[0] == 1,
@@ -242,7 +255,7 @@ final class DisplayModeViewDeviceChecks {
         test.waitForIdleSync();
     }
 
-    private static void bind(PastelTimetableView view, PastelTimetableView.Entry course,
+    private static void bind(TimetableView view, TimetableView.Entry course,
                              boolean locked, boolean holiday) {
         view.bind(course == null ? Collections.emptyList() : Collections.singletonList(course),
                 Arrays.asList("08:00-08:45", "08:55-09:40"), "Audit week", false, true, true,
@@ -252,7 +265,7 @@ final class DisplayModeViewDeviceChecks {
     private static void verifyLargeTextAddIcons(Instrumentation test, Activity activity) throws Throwable {
         for (boolean dark : new boolean[]{false, true}) {
             Dialog[] dialog = {null};
-            PastelTimetableView[] view = {null};
+            TimetableView[] view = {null};
             Context[] context = {null};
             int[] additions = {0};
             try {
@@ -261,13 +274,13 @@ final class DisplayModeViewDeviceChecks {
                     config.fontScale = 2f;
                     config.setLocale(Locale.ENGLISH);
                     context[0] = activity.createConfigurationContext(config);
-                    PastelTimetableView.Actions actions = (PastelTimetableView.Actions) Proxy.newProxyInstance(
-                            PastelTimetableView.Actions.class.getClassLoader(),
-                            new Class<?>[]{PastelTimetableView.Actions.class}, (proxy, method, args) -> {
+                    TimetableView.Actions actions = (TimetableView.Actions) Proxy.newProxyInstance(
+                            TimetableView.Actions.class.getClassLoader(),
+                            new Class<?>[]{TimetableView.Actions.class}, (proxy, method, args) -> {
                                 if ("onAddEvent".equals(method.getName())) additions[0]++;
                                 return null;
                             });
-                    view[0] = new PastelTimetableView(context[0], dark, null, actions);
+                    view[0] = new TimetableView(context[0], dark, null, actions);
                     bind(view[0], null, false, false);
                     view[0].setDisplayMode(DisplayMode.AGENDA);
                     dialog[0] = new Dialog(activity);
@@ -283,10 +296,31 @@ final class DisplayModeViewDeviceChecks {
                     View add = findDescription(grid, context[0].getString(R.string.display_mode_event_add_on_day, monday));
                     check(add != null && add.getWidth() > 0 && add.getHeight() > 0,
                             "Large-font add control did not finish layout");
-                    TextView previousGlyph = new TextView(context[0]);
-                    previousGlyph.setTextSize(20);
-                    check(previousGlyph.getPaint().measureText("＋") > add.getWidth(),
-                            "The narrow large-font fixture must reproduce the old full-width glyph overflow");
+                    View viewport = (View) grid.getParent();
+                    check(grid.getWidth() > viewport.getWidth() && viewport.canScrollHorizontally(1),
+                            "Large text should open a horizontally scrollable timetable");
+                    for (int day = 0; day < 7; day++) {
+                        TextView heading = grid.findViewWithTag("week:day:" + day);
+                        check(heading != null && heading.getLayout().getEllipsisCount(0) == 0
+                                        && heading.getContentDescription().toString().startsWith(
+                                        context[0].getResources().getStringArray(R.array.view_days)[day]),
+                                "Weekday heading truncated or missing its full spoken name");
+                    }
+                    viewport.scrollTo(grid.getWidth(), 0);
+                    View sunday = grid.findViewWithTag("agenda:add:6");
+                    check(viewport.canScrollHorizontally(-1) && !viewport.canScrollHorizontally(1)
+                                    && sunday.getRight() <= viewport.getScrollX() + viewport.getWidth(),
+                            "The final day of the week is inaccessible");
+                    TextView axis = (TextView) findText(grid, context[0].getString(R.string.agenda_timeline_time_heading));
+                    check(axis != null && Math.round(axis.getX()) == viewport.getScrollX(),
+                            "Time labels did not stay in the viewport during a horizontal scroll");
+                    int[] origin = new int[2];
+                    viewport.getRootView().getLocationOnScreen(origin);
+                    Rect visible = new Rect();
+                    if (viewport.getGlobalVisibleRect(visible))
+                        check(!view[0].isTabSwipeStartAllowed(origin[0] + visible.centerX(), origin[1] + visible.centerY()),
+                                "Swiping a scrolled week would trigger tab navigation");
+                    viewport.scrollTo(0, 0);
                     Bitmap image = Bitmap.createBitmap(add.getWidth(), add.getHeight(), Bitmap.Config.ARGB_8888);
                     try {
                         add.draw(new Canvas(image));
@@ -314,6 +348,7 @@ final class DisplayModeViewDeviceChecks {
                                     <= empty.getHeight() - empty.getCompoundPaddingTop() - empty.getCompoundPaddingBottom(),
                             "The English Agenda empty state clips under 200% text scaling");
                 });
+                verifyLargeTextWeekDrag(test, activity, dialog[0], dark);
             } finally {
                 ui(test, () -> { if (dialog[0] != null) dialog[0].dismiss(); });
                 test.waitForIdleSync();
@@ -321,8 +356,74 @@ final class DisplayModeViewDeviceChecks {
         }
     }
 
+    /** A dated Chinese timetable exercises both header lines and native drag interception. */
+    private static void verifyLargeTextWeekDrag(Instrumentation test, Activity activity,
+                                                Dialog dialog, boolean dark) throws Throwable {
+        TimetableView[] fixture = {null};
+        ui(test, () -> {
+            Configuration config = new Configuration(activity.getResources().getConfiguration());
+            config.fontScale = 2f;
+            config.setLocale(Locale.SIMPLIFIED_CHINESE);
+            TimetableView view = new TimetableView(activity.createConfigurationContext(config), dark, null, null);
+            fixture[0] = view;
+            view.setDisplayMode(DisplayMode.TIMETABLE);
+            view.setEvents(Collections.emptyList(), null, AgendaDates.weekdays(ScheduleDay.millis(20261116)));
+            bind(view, null, false, false);
+            dialog.setContentView(view);
+            dialog.getWindow().setLayout(Math.round(280 * activity.getResources().getDisplayMetrics().density),
+                    WindowManager.LayoutParams.MATCH_PARENT);
+        });
+        awaitGrid(test, fixture[0]);
+        ui(test, () -> {
+            TimetableView view = fixture[0];
+            View grid = (View) field("grid").get(view);
+            View viewport = (View) grid.getParent();
+            ((View) field("scroll").get(view)).scrollTo(0, viewport.getTop());
+            String[] names = view.getResources().getStringArray(R.array.view_days);
+            for (int day = 0; day < 7; day++) {
+                TextView label = grid.findViewWithTag("week:day:" + day);
+                check(label != null && label.getLayout() != null && label.getLayout().getLineCount() == 2,
+                        "Expected a measured weekday and date on two lines for day " + day);
+                android.text.Layout layout = label.getLayout();
+                check(layout.getEllipsisCount(0) == 0 && layout.getEllipsisCount(1) == 0
+                                && layout.getLineWidth(0) <= label.getWidth() + 1
+                                && layout.getLineWidth(1) <= label.getWidth() + 1
+                                && layout.getLineBottom(1) <= label.getHeight(),
+                        "Weekday or date clipped at 280dp with 200% text on day " + day);
+                check((names[day] + " 11/" + (16 + day)).contentEquals(label.getContentDescription()),
+                        "Missing full spoken weekday and date for day " + day);
+            }
+            View monday = grid.findViewWithTag("week:day:0");
+            View sunday = grid.findViewWithTag("week:day:6");
+            Rect visible = new Rect();
+            check(monday.getGlobalVisibleRect(visible) && !sunday.getGlobalVisibleRect(new Rect())
+                            && view.firstVisibleWeekDay() == 0,
+                    "Narrow timetable did not start on Monday with Sunday off screen");
+            for (int stroke = 0; stroke < 12 && viewport.canScrollHorizontally(1); stroke++) {
+                int before = viewport.getScrollX();
+                dragWeekLeft(viewport, monday.getHeight() / 2f);
+                check(viewport.getScrollX() > before, "A horizontal drag did not move the week");
+            }
+            check(view.firstVisibleWeekDay() > 0 && sunday.getGlobalVisibleRect(visible)
+                            && visible.width() >= sunday.getWidth() - 1 && !view.isAgenda() && !view.isMine(),
+                    "Dragging the grid did not reveal Sunday on the same page");
+        });
+    }
+
+    private static void dragWeekLeft(View viewport, float y) {
+        long down = SystemClock.uptimeMillis() - 420;
+        for (int step = 0; step <= 9; step++) {
+            int action = step == 0 ? MotionEvent.ACTION_DOWN : step == 9 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+            float x = viewport.getWidth() * (.9f - .1f * Math.min(step, 8));
+            // Pause before lifting so a fling cannot move the grid after the assertion.
+            MotionEvent event = MotionEvent.obtain(down, down + (step == 9 ? 420 : 25L * step), action, x, y, 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { viewport.dispatchTouchEvent(event); } finally { event.recycle(); }
+        }
+    }
+
     private static Field field(String name) throws Exception {
-        Field field = PastelTimetableView.class.getDeclaredField(name);
+        Field field = TimetableView.class.getDeclaredField(name);
         field.setAccessible(true);
         return field;
     }
@@ -353,7 +454,7 @@ final class DisplayModeViewDeviceChecks {
         return null;
     }
 
-    private static void awaitGrid(Instrumentation test, PastelTimetableView view) throws Throwable {
+    private static void awaitGrid(Instrumentation test, TimetableView view) throws Throwable {
         long deadline = SystemClock.uptimeMillis() + 5000;
         boolean[] ready = {false};
         do {

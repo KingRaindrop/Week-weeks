@@ -30,7 +30,7 @@ public final class ParserDeviceTest extends Instrumentation {
             TimetableFileParser.Result pdf = parse(asset("synthetic-timetable.pdf"), "synthetic-timetable.pdf");
             check(pdf.courses.size() == 4, "Synthetic PDF course count");
             java.util.List<String> rows = new java.util.ArrayList<>();
-            for (PdfCourseParser.ParsedCourse course : pdf.courses) {
+            for (ParsedCourse course : pdf.courses) {
                 rows.add(course.day + "\t" + course.period + "\t" + course.endPeriod + "\t" + course.weeks
                         + "\t" + course.room + "\t" + course.teacher + "\t" + course.name);
             }
@@ -89,7 +89,7 @@ public final class ParserDeviceTest extends Instrumentation {
                 + "\"\t\n３\t\t合成課Ｂ", 16, 500);
         check(grid.courses.size() == 2 && pasted.errors.isEmpty() && pasted.courses.size() == 2, "Weekly grid count");
         check(equal(grid.courses.get(0), pasted.courses.get(0)) && equal(grid.courses.get(1), pasted.courses.get(1)), "Weekly grid fields");
-        PdfCourseParser.ParsedCourse a = grid.courses.get(0);
+        ParsedCourse a = grid.courses.get(0);
         check(a.day == 4 && a.period == 1 && a.endPeriod == 2 && "Ａ/101".equals(a.room)
                 && TimetableRules.sameWeekExpression(a.weeks, "1-8周单周"), "Weekday, merged periods and weeks");
         try {
@@ -118,7 +118,7 @@ public final class ParserDeviceTest extends Instrumentation {
         }
         return out.toByteArray();
     }
-    private static boolean equal(PdfCourseParser.ParsedCourse a, PdfCourseParser.ParsedCourse b) {
+    private static boolean equal(ParsedCourse a, ParsedCourse b) {
         return a.day == b.day && a.period == b.period && a.endPeriod == b.endPeriod
                 && a.name.equals(b.name) && a.weeks.equals(b.weeks)
                 && a.room.equals(b.room) && a.teacher.equals(b.teacher);

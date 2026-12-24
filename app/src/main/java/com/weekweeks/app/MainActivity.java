@@ -1,10 +1,17 @@
 package com.weekweeks.app;
 
+import com.weekweeks.app.TimetableView.SwipeTarget;
+import com.weekweeks.app.theme.FontSizeRules;
+import com.weekweeks.app.ui.settings.AdaptiveSettingsPanel;
+import com.weekweeks.app.ui.settings.SettingsRowContent;
+
 import android.annotation.SuppressLint;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.lifecycle.ViewModel;
+import androidx.lifecycle.ViewModelProvider;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -17,6 +24,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -26,15 +34,11 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsets;
-import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
-import android.widget.HorizontalScrollView;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -45,16 +49,14 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.snackbar.Snackbar;
 
 import org.json.JSONArray;
-import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
+import com.weekweeks.app.importer.TimetableDocument;
+import com.weekweeks.app.notification.LegacyAlarms;
 import java.io.IOException;
-import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -75,9 +77,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String THEME_KEY = "theme_mode";
     private static final String ACCENT_KEY = "accent_preset";
     private static final String SHOW_TEACHER_KEY = "show_teacher_name";
-    // Shared by both UIs; indices 0–7 and each UI's default remain unchanged.
+    // Keep existing preset indices stable for saved preferences.
     private static final int[][] ACCENT_PRESETS = UiAccentPalette.COLORS;
-    private static final int DEFAULT_ACCENT_PRESET = BuildConfig.PASTEL_UI ? UiAccentPalette.CORAL_INDEX : 0;
+    private static final int DEFAULT_ACCENT_PRESET = UiAccentPalette.CORAL_INDEX;
     private static final String REMINDER_CODES_KEY = "class_reminder_codes";
     private static final String NOTIFICATIONS_ENABLED_KEY = "notifications_enabled";
     private static final String PERIOD_TIMES_KEY = "period_times_v1";
@@ -88,16 +90,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String CALENDAR_NAME_KEY = "calendar_name";
     // 首次安装引导：从未保存过校历（且也没有旧版遗留的校历数据）时，强制要求设置开学日/散学日
     private static final String CALENDAR_INITIALIZED_KEY = "calendar_initialized";
-    private static final int MAX_FIELD_LENGTH = 60;
+    private static final int MAX_FIELD_LENGTH = TimetableRules.MAX_COURSE_FIELD_LENGTH;
     private static final int MAX_COURSES = 200;
-    private static final int REQUEST_IMPORT_PDF = 40;
-    private static final int MAX_PDF_BYTES = 5 * 1024 * 1024;
+    private static final int REQUEST_IMPORT_FILE = 40;
     private static final int MAX_STREAM_BYTES = 2 * 1024 * 1024;
     private static final long PROGRESS_REFRESH_MS = 5000L;
-    private static final long COUNTDOWN_REFRESH_MS = 1000L;
-    private static final int COUNTDOWN_SECONDS_THRESHOLD = 5 * 60;
-    private static final int COUNTDOWN_ANIMATION_MS = 260;
-    private static final int CONTENT_SIDE_MARGIN_DP = 28;
     private static final int REQUEST_POST_NOTIFICATIONS = 61;
     private static final int LONG_CLASS_REMINDER_MINUTES = 30;
     private static final int SHORT_CLASS_REMINDER_MINUTES = 10;
@@ -110,11 +107,9 @@ public class MainActivity extends AppCompatActivity {
     static final String EXTRA_REMINDER_LEAD_MINUTES = "reminder_lead_minutes";
     private static final String EXTRA_SEND_REMINDER_TEST_NOTIFICATION = "send_reminder_test_notification";
     private static final int DAY_SWIPE_MIN_DISTANCE_DP = 72;
-    private static final double DAY_FIRST_COLUMN_X = 99.08;
-    private static final double DAY_COLUMN_WIDTH = 103.85;
     private String[] dayNames;
     private static final String[] DEFAULT_PERIOD_TIMES = StoredTimetableSnapshot.DEFAULT_PERIOD_TIMES;
-    private static final int[] COURSE_COLORS = CoursePalette.appendColors(new int[]{
+    static final int[] COURSE_COLORS = CoursePalette.appendColors(new int[]{
             Course.DEFAULT_COLOR,
             Color.rgb(68, 111, 166),
             Color.rgb(91, 126, 84),
@@ -127,9 +122,17 @@ public class MainActivity extends AppCompatActivity {
             Color.rgb(118, 113, 79)
     });
     private String[] courseColorNames;
-    private final SecureStorage secureStorage = new SecureStorage("week_weeks_courses_key");
     private final List<Course> courses = new ArrayList<>();
     private final List<PersonalEvent> personalEvents = new ArrayList<>();
+    /** Survives rotation, not process death. This object never holds a window or Activity. */
+    public static final class UndoState extends ViewModel {
+        EventUndo pending;
+    }
+    private UndoState undoState;
+    private DataTransfer dataTransfer;
+    private DataManagementDialog dataDialog;
+    private Snackbar undoBar;
+    private final Runnable expireUndo = this::clearEventUndo;
     /** Stored events could not be decrypted: never overwrite them. */
     private boolean eventsLocked = false;
     private final Map<Long,Course> shownLessons = new HashMap<>();
@@ -170,9 +173,6 @@ public class MainActivity extends AppCompatActivity {
         shownEvents.put(handle,e); return handle;
     }
     private final List<String> periodTimes = new ArrayList<>();
-    private final Map<String, CountdownSnapshot> countdownSnapshots = new HashMap<>();
-    private final Map<String, Long> stoppedShakeKeys = new HashMap<>();
-    private final Map<String, Long> lastShakeTapMillisByKey = new HashMap<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Handler minuteHandler = new Handler(Looper.getMainLooper());
     private final Runnable minuteTick = new Runnable() {
@@ -182,29 +182,28 @@ public class MainActivity extends AppCompatActivity {
             scheduleMinuteTick();
         }
     };
-    private int pendingAddPeriod = 1; // legacy editor default; pastel UI passes the tapped period directly
-    private PastelTimetableView pastelTimetable;
+    private TimetableView pastelTimetable;
     private long pastelBrowseDate; // 0 follows today; otherwise a date in the browsed week.
     private String browseTimeZoneId = java.util.TimeZone.getDefault().getID();
-    private PastelCourseSheet activeEventEditor;
+    private CourseBottomSheet activeEventEditor;
     private long activeEventId;
     private boolean eventFromMine;
-    private PastelCourseSheet.MinePage minePage;
+    private MyEventsPage.Controller minePage;
     private long nextMineOccurrenceRefresh = Long.MAX_VALUE;
     private Bundle pendingEventRestore;
     private final ModalCoordinator modalCoordinator = new ModalCoordinator();
-    private final List<PastelCourseSheet> modalSheets = new ArrayList<>();
-    private PastelCourseSheet activeCourseDetail;
+    private final List<CourseBottomSheet> modalSheets = new ArrayList<>();
+    private CourseBottomSheet activeCourseDetail;
     private long activeCourseDetailId;
     private boolean pendingCourseDetailRestore;
     private AlertDialog outsideTermDialog;
-    private PastelCourseSheet activeCourseEditor;
+    private CourseBottomSheet activeCourseEditor;
     private long activeCourseId;
     private Bundle pendingCourseRestore;
-    private PastelCourseSheet activeEventDetail;
+    private CourseBottomSheet activeEventDetail;
     private long activeEventDetailId;
     private Bundle pendingDetailRestore;
-    private PastelCourseSheet activePasteImport;
+    private CourseBottomSheet activePasteImport;
     private Bundle pendingPasteRestore;
     private interface SettingsDraftCapture { Bundle capture(); }
     private SettingsDraftCapture settingsDraftCapture;
@@ -212,13 +211,6 @@ public class MainActivity extends AppCompatActivity {
     private AlertDialog activePeriodRuleDialog;
     private Bundle pendingSettingsRestore;
     private Bundle pendingPeriodRuleRestore;
-    private FrameLayout dayTabFrame;
-    private View daySelectionSlider;
-    private LinearLayout dayTabs;
-    private LinearLayout courseList;
-    private TextView summaryText;
-    private TextView statusChip;
-    private ImageButton themeToggle;
     private View settingsOverlay;
     private ScrollView settingsScroller;
     private boolean settingsReturnPending, activityRecreating;
@@ -227,11 +219,6 @@ public class MainActivity extends AppCompatActivity {
     private float settingsScrollOffsetDp;
     private int selectedDay = 0;
     private int viewingWeek = 0; // 0=跟随真实当前周；非 0=预览该周
-    private TextView weekRangeText;
-    private ImageButton weekPrevButton;
-    private ImageButton weekNextButton;
-    private TextView weekLiveBadge;
-    private LinearLayout weekNavRow;
     private android.app.Dialog weekPickerDialog;
     private android.app.DatePickerDialog browseDatePickerDialog;
     private android.app.Dialog reminderStatusDialog;
@@ -241,23 +228,21 @@ public class MainActivity extends AppCompatActivity {
     private CalendarSetupDialog calendarEditor;
     private boolean restoringInteractions = true;
     private boolean destroyingActivity;
-    private HorizontalScrollView dayScroll;
-    private int lastAutoScrolledDay = -1;
     private boolean storageLocked = false;
     private boolean isDarkMode = false;
     private boolean activityResumed = false;
     // Store verified notification data, never an Activity-bound callback, across recreation.
     private final ArrayList<Bundle> pendingReminderPopups = new ArrayList<>();
     private Bundle activeReminderPopup;
-    private final DeferredResult<Runnable> pdfImportDelivery = new DeferredResult<>();
-    private Thread pdfImportThread;
+    private final DeferredResult<Runnable> fileImportDelivery = new DeferredResult<>();
+    private Thread fileImportThread;
     private Uri pendingImportUri;
+    private boolean importGrantHeld;
     private static final String STATE_IMPORT_URI = "state_import_uri";
     private String renderedTemporalSignature = "";
-    private boolean animateDaySlider = false;
     private float daySwipeDownX = 0f;
     private float daySwipeDownY = 0f;
-    private boolean daySwipeTracking = false;
+    private SwipeTarget swipeTarget = SwipeTarget.NONE;
     private int daySwipeAxis = 0; // 0=undecided, 1=horizontal, 2=vertical
     private int daySwipePointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean daySwipeChildCancelled = false;
@@ -282,6 +267,8 @@ public class MainActivity extends AppCompatActivity {
         courseColorNames = CoursePalette.appendNames(getResources().getStringArray(R.array.main_course_color_names));
         applyAppNightMode();
         super.onCreate(savedInstanceState);
+        dataTransfer = new ViewModelProvider(this).get(DataTransfer.class);
+        undoState = new ViewModelProvider(this).get(UndoState.class);
         ViewConfiguration touchConfiguration = ViewConfiguration.get(this);
         daySwipeTouchSlop = touchConfiguration.getScaledTouchSlop();
         daySwipeMinFlingVelocity = Math.max(touchConfiguration.getScaledMinimumFlingVelocity(), dp(420));
@@ -332,6 +319,13 @@ public class MainActivity extends AppCompatActivity {
             activeEventId = savedInstanceState.getLong("event_editor_id", 0L);
             eventFromMine = savedInstanceState.getBoolean("event_from_mine", false);
             pendingSettingsRestore = savedInstanceState.getBundle("settings_draft");
+            if (pendingSettingsRestore != null && "classic_course".equals(pendingSettingsRestore.getString("kind"))) {
+                if (pendingCourseRestore == null) {
+                    activeCourseId = pendingSettingsRestore.getLong("id", 0L);
+                    pendingCourseRestore = CourseBottomSheet.restoreClassicDraft(pendingSettingsRestore);
+                }
+                pendingSettingsRestore = null;
+            }
             Bundle settingsNavigation = savedInstanceState.getBundle("settings_navigation");
             if (settingsNavigation != null) {
                 settingsReturnPending = settingsNavigation.getBoolean("open");
@@ -349,6 +343,12 @@ public class MainActivity extends AppCompatActivity {
         buildLayout();
         AppFonts.install(getWindow().getDecorView());
         if (pastelTimetable != null && savedInstanceState != null) {
+            refreshBrowseTimeZone();
+            if (savedInstanceState.getInt("event_week_monday") == ScheduleDay.at(pastelDisplayedStart())) {
+                pastelTimetable.restoreFirstVisibleWeekDay(savedInstanceState.getInt("week_first_day", -1));
+                pastelTimetable.restoreExpandedEventDays(savedInstanceState.getInt("expanded_event_days"));
+                pastelTimetable.restoreListAnchor(savedInstanceState.getBundle("list_anchor"));
+            }
             pastelTimetable.restoreUiState(savedInstanceState.getBoolean("agenda_tab", false),
                     savedInstanceState.getInt("agenda_scroll", 0));
             if (savedInstanceState.getBoolean("mine_visible", false)) pastelTimetable.setMineSelected(true);
@@ -440,19 +440,16 @@ public class MainActivity extends AppCompatActivity {
                 }
                 else if ("overlap_events".equals(kind)) {
                     long[] ids = pendingSettingsRestore.getLongArray("ids");
+                    boolean deleting = pendingSettingsRestore.getBoolean("deleting");
                     pendingSettingsRestore = null;
-                    if (ids != null) showOverlappingEvents(ids);
+                    if (ids != null) showOverlappingEvents(ids, deleting);
+                }
+                else if ("delete_event".equals(kind)) {
+                    Bundle state = pendingSettingsRestore;
+                    pendingSettingsRestore = null;
+                    confirmEventDeletion(state.getLong("id"), state.getInt("source"), state.getBoolean("entire"));
                 }
                 else if ("periods".equals(kind)) showPeriodSettingsDialog();
-                else if ("classic_course".equals(kind)) {
-                    long id = pendingSettingsRestore.getLong("id", 0L);
-                    Course editing = id == 0 ? null : findCourseById(id);
-                    if (id == 0 || editing != null) showCourseDialog(editing);
-                    else {
-                        pendingSettingsRestore = null;
-                        Toast.makeText(this, getString(R.string.main_course_gone), Toast.LENGTH_LONG).show();
-                    }
-                }
                 else pendingSettingsRestore = null;
             });
         }
@@ -463,18 +460,19 @@ public class MainActivity extends AppCompatActivity {
             maybeShowReminderPopupFromIntent(getIntent());
         ensureNotificationPermission();
         maybeSendDebugReminderTestNotification(getIntent());
-        refreshClassReminderNotifications();
+        // onResume owns the initial reminder refresh as well as later foreground checks.
         // Calendar setup belongs to a successful timetable import, not app launch.
         if (savedInstanceState != null) {
             String importUri = savedInstanceState.getString(STATE_IMPORT_URI);
             if (importUri != null && importFlow == null) {
-                importPdf(Uri.parse(importUri));
+                importGrantHeld = savedInstanceState.getBoolean("import_grant_held");
+                importTimetableFile(Uri.parse(importUri));
             }
         }
         // Existing editor/settings restore posts were queued first. Async results must not steal their token.
         uiHandler.post(() -> {
             restoringInteractions = false;
-            deliverPendingPdfResult();
+            deliverPendingImportResult();
             drainDeferredModals();
         });
     }
@@ -512,6 +510,10 @@ public class MainActivity extends AppCompatActivity {
         outState.putInt("edit_event_date",editEventDate);
         if (pastelTimetable != null) {
             outState.putBoolean("agenda_tab", pastelTimetable.isAgenda());
+            outState.putInt("event_week_monday", pastelTimetable.boundWeekMonday());
+            outState.putInt("week_first_day", pastelTimetable.firstVisibleWeekDay());
+            outState.putInt("expanded_event_days", pastelTimetable.expandedEventDays());
+            outState.putBundle("list_anchor", pastelTimetable.captureListAnchor());
             outState.putInt("agenda_scroll", pastelTimetable.scrollPosition());
             outState.putInt("week_scroll", pastelTimetable.weekScrollPosition());
             outState.putInt("list_scroll", pastelTimetable.listScrollPosition());
@@ -547,6 +549,7 @@ public class MainActivity extends AppCompatActivity {
         outState.putInt(STATE_VIEWING_WEEK, viewingWeek);
         if (pendingImportUri != null) {
             outState.putString(STATE_IMPORT_URI, pendingImportUri.toString());
+            outState.putBoolean("import_grant_held", importGrantHeld);
         }
     }
 
@@ -562,29 +565,24 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         activityResumed = true;
-        pdfImportDelivery.setResumed(true);
-        uiHandler.post(this::deliverPendingPdfResult);
-        countdownSnapshots.clear();
+        if (dataDialog != null) dataDialog.setResumed(true);
+        fileImportDelivery.setResumed(true);
+        uiHandler.post(this::deliverPendingImportResult);
         render();
         scheduleMinuteTick();
         refreshClassReminderNotifications();
         refreshSettingsReminderStatus();
+        if (undoState.pending != null) uiHandler.post(this::showEventUndo);
         uiHandler.post(this::drainDeferredModals);
     }
 
     @Override
     protected void onPause() {
         activityResumed = false;
+        if (dataDialog != null) dataDialog.setResumed(false);
         cancelPendingDaySwipe();
-        pdfImportDelivery.setResumed(false);
+        fileImportDelivery.setResumed(false);
         minuteHandler.removeCallbacks(minuteTick);
-        cancelCourseCardAnimations(courseList);
-        pauseTimedViews(courseList);
-        resetCourseListAnimation();
-        if (daySelectionSlider != null) {
-            daySelectionSlider.animate().cancel();
-            daySelectionSlider.setLayerType(View.LAYER_TYPE_NONE, null);
-        }
         super.onPause();
     }
 
@@ -592,6 +590,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         // Invalidate ownership before dismiss callbacks: never open a successor on a dead Activity.
         destroyingActivity = true;
+        if (dataDialog != null) dataDialog.dismiss(true);
+        dismissUndoBar();
         cancelPendingDaySwipe();
         modalCoordinator.destroy();
         if (activeLessonChange!=null) activeLessonChange.closeChildren();
@@ -603,31 +603,16 @@ public class MainActivity extends AppCompatActivity {
         for (android.app.Dialog dialog : new ArrayList<>(ownedDialogs)) dialog.dismiss();
         ownedDialogs.clear();
         importFlow = null;
-        for (PastelCourseSheet sheet : new ArrayList<>(modalSheets)) sheet.dismissForDestroy();
+        for (CourseBottomSheet sheet : new ArrayList<>(modalSheets)) sheet.dismissForDestroy();
         modalSheets.clear();
-        pdfImportDelivery.destroy();
-        cancelPdfImport();
+        fileImportDelivery.destroy();
+        if (isChangingConfigurations()) importGrantHeld = false; // Pass ownership to the recreated task.
+        cancelTimetableImport();
         pendingReminderPopups.clear();
         activeReminderPopup = null;
         uiHandler.removeCallbacksAndMessages(null);
         minuteHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
-    }
-
-    private void pauseTimedViews(View view) {
-        if (view == null) {
-            return;
-        }
-        view.animate().cancel();
-        if (view instanceof CountdownRow) {
-            ((CountdownRow) view).pauseTicks();
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                pauseTimedViews(group.getChildAt(i));
-            }
-        }
     }
 
     @Override
@@ -640,28 +625,29 @@ public class MainActivity extends AppCompatActivity {
             resetDaySwipe();
             daySwipeDownX = event.getX();
             daySwipeDownY = event.getY();
-            daySwipeTracking = isDaySwipeStartAllowed(event);
+            swipeTarget = swipeTargetAt(event);
             daySwipePointerId = event.getPointerId(0);
-            if (daySwipeTracking) daySwipeStartEvent = MotionEvent.obtain(event);
-            if (daySwipeTracking && pastelTimetable != null) {
+            if (swipeTarget != SwipeTarget.NONE) {
+                daySwipeStartEvent = MotionEvent.obtain(event);
                 daySwipeVelocityTracker = VelocityTracker.obtain();
                 daySwipeVelocityTracker.addMovement(event);
             }
             return super.dispatchTouchEvent(event);
         }
 
-        if (daySwipeTracking && !isDaySwipeContextAllowed()) {
+        if (swipeTarget != SwipeTarget.NONE && !isDaySwipeContextAllowed()) {
             cancelChildTouch(event);
             cancelDaySwipe();
         }
         // Once a child has received CANCEL, it must not receive the remaining pointer/UP events.
-        if (!daySwipeTracking && daySwipeChildCancelled) {
+        if (swipeTarget == SwipeTarget.NONE && daySwipeChildCancelled) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) resetDaySwipe();
             return true;
         }
         if (daySwipeVelocityTracker != null) daySwipeVelocityTracker.addMovement(event);
 
         if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+            if (swipeTarget == SwipeTarget.WEEK_TITLE) cancelChildTouch(event);
             boolean consumed = daySwipeChildCancelled;
             cancelDaySwipe();
             return consumed || super.dispatchTouchEvent(event);
@@ -673,7 +659,7 @@ public class MainActivity extends AppCompatActivity {
             return consumed || super.dispatchTouchEvent(event);
         }
 
-        if ((action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) && daySwipeTracking) {
+        if ((action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) && swipeTarget != SwipeTarget.NONE) {
             int pointerIndex = event.findPointerIndex(daySwipePointerId);
             if (pointerIndex < 0) {
                 boolean consumed = daySwipeChildCancelled;
@@ -685,33 +671,37 @@ public class MainActivity extends AppCompatActivity {
                 float distanceY = event.getY(pointerIndex) - daySwipeDownY;
                 float absX = Math.abs(distanceX);
                 float absY = Math.abs(distanceY);
-                int touchSlop = pastelTimetable == null ? dp(14) : daySwipeTouchSlop;
+                int touchSlop = daySwipeTouchSlop;
                 if (daySwipeAxis == 0 && Math.max(absX, absY) >= touchSlop) {
-                    if (absX >= absY * 1.35f && canSwitchDayBySwipe(distanceX)) {
+                    if (absX >= absY * 1.35f && (swipeTarget == SwipeTarget.WEEK_TITLE
+                            || canSwitchDayBySwipe(distanceX))) {
                         daySwipeAxis = 1;
                         cancelChildTouch(event);
-                        if (pastelTimetable != null) pastelTimetable.beginTabDrag();
-                    } else if (pastelTimetable != null ? absY >= touchSlop : absY > absX) {
+                        if (swipeTarget == SwipeTarget.TAB) pastelTimetable.beginTabDrag();
+                    } else if (absY >= touchSlop) {
                         daySwipeAxis = 2;
                         recycleDaySwipeVelocity();
                     }
                 }
                 if (pastelTimetable != null && daySwipeAxis == 1) {
-                    pastelTimetable.dragTab(distanceX);
+                    boolean week = swipeTarget == SwipeTarget.WEEK_TITLE;
+                    if (week) pastelTimetable.dragWeekTitle(distanceX);
+                    else pastelTimetable.dragTab(distanceX);
                     if (action == MotionEvent.ACTION_UP) {
                         float velocityX = 0;
                         if (daySwipeVelocityTracker != null) {
                             daySwipeVelocityTracker.computeCurrentVelocity(1000, daySwipeMaxFlingVelocity);
                             velocityX = daySwipeVelocityTracker.getXVelocity(daySwipePointerId);
                         }
-                        pastelTimetable.endTabDrag(velocityX, daySwipeMinFlingVelocity,
-                                Math.max(daySwipeTouchSlop * 2, dp(24)));
+                        int minDistance = Math.max(daySwipeTouchSlop * 2, dp(24));
+                        if (week) pastelTimetable.endWeekTitleDrag(velocityX, daySwipeMinFlingVelocity, minDistance);
+                        else pastelTimetable.endTabDrag(velocityX, daySwipeMinFlingVelocity, minDistance);
                         resetDaySwipe();
                     }
                     return true;
                 }
                 if (action == MotionEvent.ACTION_UP) {
-                    if (daySwipeAxis != 2 && isDaySwipeGesture(distanceX, distanceY)
+                    if (swipeTarget == SwipeTarget.TAB && daySwipeAxis != 2 && isDaySwipeGesture(distanceX, distanceY)
                             && canSwitchDayBySwipe(distanceX)) {
                         cancelChildTouch(event);
                         handleDaySwipe(distanceX, distanceY);
@@ -749,14 +739,14 @@ public class MainActivity extends AppCompatActivity {
 
     /** A window/overlay interruption also cancels a pending tap or long press underneath it. */
     private void cancelPendingDaySwipe() {
-        if (daySwipeTracking && !daySwipeChildCancelled && daySwipeStartEvent != null)
+        if (swipeTarget != SwipeTarget.NONE && !daySwipeChildCancelled && daySwipeStartEvent != null)
             cancelChildTouch(daySwipeStartEvent);
         cancelDaySwipe();
     }
 
     /** Cancels the preview, retaining ownership of an already intercepted touch stream. */
     private void cancelDaySwipe() {
-        daySwipeTracking = false;
+        swipeTarget = SwipeTarget.NONE;
         daySwipeAxis = 2;
         daySwipePointerId = MotionEvent.INVALID_POINTER_ID;
         recycleDaySwipeVelocity();
@@ -765,7 +755,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void resetDaySwipe() {
-        daySwipeTracking = false;
+        swipeTarget = SwipeTarget.NONE;
         daySwipeAxis = 0;
         daySwipePointerId = MotionEvent.INVALID_POINTER_ID;
         daySwipeChildCancelled = false;
@@ -784,11 +774,14 @@ public class MainActivity extends AppCompatActivity {
         daySwipeChildCancelled = true;
     }
 
-    private boolean isDaySwipeStartAllowed(MotionEvent event) {
-        if (!isDaySwipeContextAllowed()) return false;
-        if (pastelTimetable != null)
-            return pastelTimetable.isTabSwipeStartAllowed(event.getRawX(), event.getRawY());
-        return !isTouchInsideDayTabs(event) && !isTouchInsideWeekNav(event);
+    private SwipeTarget swipeTargetAt(MotionEvent event) {
+        if (!isDaySwipeContextAllowed() || pastelTimetable == null) return SwipeTarget.NONE;
+        if (undoBar != null) {
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            if (undoBar.getView().getGlobalVisibleRect(bounds) && bounds.contains((int) event.getX(), (int) event.getY()))
+                return SwipeTarget.NONE;
+        }
+        return pastelTimetable.swipeTargetAt(event.getRawX(), event.getRawY());
     }
 
     private boolean isDaySwipeContextAllowed() {
@@ -796,57 +789,18 @@ public class MainActivity extends AppCompatActivity {
                 && !activityRecreating && !isFinishing() && !isDestroyed();
     }
 
-    private boolean isTouchInsideDayTabs(MotionEvent event) {
-        if (dayTabFrame == null || dayTabFrame.getWidth() <= 0 || dayTabFrame.getHeight() <= 0) {
-            return false;
-        }
-        int[] location = new int[2];
-        dayTabFrame.getLocationOnScreen(location);
-        float x = event.getRawX();
-        float y = event.getRawY();
-        return x >= location[0]
-                && x <= location[0] + dayTabFrame.getWidth()
-                && y >= location[1]
-                && y <= location[1] + dayTabFrame.getHeight();
-    }
-
-    private boolean isTouchInsideWeekNav(MotionEvent event) {
-        if (weekNavRow == null || weekNavRow.getWidth() <= 0 || weekNavRow.getHeight() <= 0) {
-            return false;
-        }
-        int[] location = new int[2];
-        weekNavRow.getLocationOnScreen(location);
-        float x = event.getRawX();
-        float y = event.getRawY();
-        return x >= location[0]
-                && x <= location[0] + weekNavRow.getWidth()
-                && y >= location[1]
-                && y <= location[1] + weekNavRow.getHeight();
-    }
-
     private boolean handleDaySwipe(float distanceX, float distanceY) {
         if (!isDaySwipeGesture(distanceX, distanceY)) {
             return false;
         }
         int direction = distanceX < 0 ? 1 : -1;
-        if (pastelTimetable != null) {
-            if (!pastelTimetable.canSwipeTab(direction)) return false;
-            pastelTimetable.swipeTab(direction);
-            return true;
-        }
-        int targetDay = selectedDay + direction;
-        if (targetDay < 0 || targetDay >= dayNames.length) {
-            return false;
-        }
-        switchToDay(targetDay, direction);
+        if (pastelTimetable == null || !pastelTimetable.canSwipeTab(direction)) return false;
+        pastelTimetable.swipeTab(direction);
         return true;
     }
 
     private boolean canSwitchDayBySwipe(float distanceX) {
-        int direction = distanceX < 0 ? 1 : -1;
-        if (pastelTimetable != null) return pastelTimetable.canSwipeTab(direction);
-        int targetDay = selectedDay + direction;
-        return targetDay >= 0 && targetDay < dayNames.length;
+        return pastelTimetable != null && pastelTimetable.canSwipeTab(distanceX < 0 ? 1 : -1);
     }
 
     private boolean isDaySwipeGesture(float distanceX, float distanceY) {
@@ -856,11 +810,6 @@ public class MainActivity extends AppCompatActivity {
             return false;
         }
         return true;
-    }
-
-    private int normalizeDayIndex(int day) {
-        int length = dayNames.length;
-        return ((day % length) + length) % length;
     }
 
     private void applyAppNightMode() {
@@ -924,18 +873,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_IMPORT_PDF && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            // Persist only the read grant offered by this document provider. Temporary grants can still
-            // suffice for a task restore; unsupported persistence is not itself a permission failure.
-            if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
-                    && (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
-                try {
-                    getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (SecurityException unsupportedGrant) {
-                    // Continue with the current grant; actual read failure has its own user-facing handling.
-                }
-            }
-            importPdf(data.getData());
+        if (DataManagementDialog.result(this, dataTransfer, requestCode, resultCode, data)) return;
+        if (requestCode == REQUEST_IMPORT_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            cancelTimetableImport();
+            importGrantHeld = TimetableDocument.retain(getContentResolver(), data.getData(), data.getFlags());
+            importTimetableFile(data.getData());
         }
     }
 
@@ -980,45 +922,19 @@ public class MainActivity extends AppCompatActivity {
         if ((storageLocked && eventsLocked) || !notificationsEnabled()) {
             return;
         }
-        android.app.AlarmManager alarmManager = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
-        if (alarmManager != null) {
-            cancelScheduledClassReminders(alarmManager);
-        }
+        cancelLegacyAlarms();
         ReminderScheduler.updateAfterEdit(this,
                 storageLocked ? Collections.emptyList() : courses,
                 eventsLocked ? Collections.emptyList() : personalEvents,
                 System.currentTimeMillis(),
                 ReminderSourceRebuilder.courseDetails(calendarStartMillis(), calendarEndMillis(), periodTimes),
                 !storageLocked, !eventsLocked);
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(REMINDER_CODES_KEY).apply();
     }
 
-    private void cancelScheduledClassReminders(android.app.AlarmManager alarmManager) {
-        cancelScheduledClassReminders(alarmManager,
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(REMINDER_CODES_KEY, "[]"));
-    }
-
-    private void cancelScheduledClassReminders(android.app.AlarmManager alarmManager, String encoded) {
-        if (encoded == null) {
-            return;
-        }
-        try {
-            JSONArray codes = new JSONArray(encoded);
-            for (int i = 0; i < codes.length(); i++) {
-                android.app.PendingIntent pendingIntent = android.app.PendingIntent.getBroadcast(
-                        this,
-                        codes.optInt(i),
-                        new Intent(this, ClassReminderReceiver.class),
-                        android.app.PendingIntent.FLAG_NO_CREATE | android.app.PendingIntent.FLAG_IMMUTABLE
-                );
-                if (pendingIntent != null) {
-                    alarmManager.cancel(pendingIntent);
-                    pendingIntent.cancel();
-                }
-            }
-        } catch (Exception ignored) {
-            // Ignore corrupted reminder metadata; the next save will replace it.
-        }
+    private void cancelLegacyAlarms() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        LegacyAlarms.cancel(this, prefs.getString(REMINDER_CODES_KEY, null));
+        prefs.edit().remove(REMINDER_CODES_KEY).apply();
     }
 
     private boolean notificationsEnabled() {
@@ -1034,12 +950,8 @@ public class MainActivity extends AppCompatActivity {
             ensureNotificationPermission();
             scheduleClassReminderNotifications();
         } else {
-            android.app.AlarmManager alarmManager = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
-            if (alarmManager != null) {
-                cancelScheduledClassReminders(alarmManager);
-            }
+            cancelLegacyAlarms();
             ReminderScheduler.clear(this);
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(REMINDER_CODES_KEY).apply();
         }
     }
 
@@ -1093,318 +1005,89 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void buildLayout() {
-        if (BuildConfig.PASTEL_UI) {
-            pastelTimetable = new PastelTimetableView(this, isDarkMode, pastelAccent(), new PastelTimetableView.Actions() {
-                @Override public void onImport() { showImportChooser(); }
-                @Override public void onSettings() { showSettingsDialogV2(); }
-                @Override public void onCycleDisplayMode() {
-                    if (mayOpenModal() && saveDisplayMode(displayMode.next())) render();
+        pastelTimetable = new TimetableView(this, isDarkMode, pastelAccent(), new TimetableView.Actions() {
+            @Override public void onImport() { showImportChooser(); }
+            @Override public void onSettings() { showSettingsDialog(); }
+            @Override public void onCycleDisplayMode() {
+                if (mayOpenModal() && saveDisplayMode(displayMode.next())) render();
+            }
+            @Override public void onToggleTheme() { toggleTheme(); }
+            @Override public void onAdd(int day, int period) {
+                showPastelCourseEditor(null, clamp(day, 0, 6), clamp(period, 1, periodCount()));
+            }
+            @Override public void onCourse(long id) {
+                Course course = shownLesson(id);
+                if (course != null) showPastelCourseDetail(course);
+            }
+            @Override public void onCourses(long[] ids) { showOverlappingCourses(ids); }
+            @Override public void onEditCourse(long id) {
+                Course course = shownLesson(id);
+                if (course != null) chooseLessonEdit(course);
+            }
+            @Override public void onPreviousWeek() { stepViewingWeek(-1); }
+            @Override public void onNextWeek() { stepViewingWeek(1); }
+            @Override public void onPickWeek() { showWeekPickerDialog(); }
+            @Override public String previewWeek(int direction) {
+                long termStart = calendarStartMillis();
+                long target = AgendaDates.shift(pastelDisplayedStart(), direction * 7);
+                return weekTitle(target, AgendaDates.week(termStart, target),
+                        AgendaDates.weekStart(termStart, System.currentTimeMillis()));
+            }
+            @Override public void onCurrentWeek() { returnToCurrentWeek(); }
+            @Override public void onCountdownFinished() { render(); }
+            @Override public void onAddEvent() {
+                if (!mayOpenModal()) return;
+                eventFromMine = false;
+                showPersonalEventEditor(null);
+            }
+            @Override public void onAddEventOnDate(long dateMillis) {
+                if (!mayOpenModal()) return;
+                eventFromMine = false;
+                showPersonalEventEditor(null, dateMillis);
+            }
+            @Override public void onEvent(long id) {
+                if (!mayOpenModal()) return;
+                PersonalEvent event = shownEvent(id);
+                if (event != null) { eventFromMine = false; showPersonalEventDetail(event); }
+            }
+            @Override public void onEvents(long[] ids) { showOverlappingEvents(ids, false); }
+            @Override public void onRequestEventDelete(long... handles) {
+                if (handles.length == 1) {
+                    PersonalEvent event = shownEvents.get(handles[0]);
+                    if (event != null) confirmEventDeletion(event.id, event.sourceDate, false);
+                } else {
+                    showOverlappingEvents(handles, true);
                 }
-                @Override public void onToggleTheme() { toggleTheme(); }
-                @Override public void onAdd(int day, int period) {
-                    showPastelCourseEditor(null, clamp(day, 0, 6), clamp(period, 1, periodCount()));
-                }
-                @Override public void onCourse(long id) {
-                    Course course = shownLesson(id);
-                    if (course != null) showPastelCourseDetail(course);
-                }
-                @Override public void onCourses(long[] ids) { showOverlappingCourses(ids); }
-                @Override public void onEditCourse(long id) {
-                    Course course = shownLesson(id);
-                    if (course != null) chooseLessonEdit(course);
-                }
-                @Override public void onPreviousWeek() { stepViewingWeek(-1); }
-                @Override public void onNextWeek() { stepViewingWeek(1); }
-                @Override public void onPickWeek() { showWeekPickerDialog(); }
-                @Override public void onCurrentWeek() { returnToCurrentWeek(); }
-                @Override public void onCountdownFinished() { render(); }
-                @Override public void onAddEvent() {
-                    if (!mayOpenModal()) return;
-                    eventFromMine = false;
-                    showPersonalEventEditor(null);
-                }
-                @Override public void onAddEventOnDate(long dateMillis) {
-                    if (!mayOpenModal()) return;
-                    eventFromMine = false;
-                    showPersonalEventEditor(null, dateMillis);
-                }
-                @Override public void onEvent(long id) {
-                    if (!mayOpenModal()) return;
-                    PersonalEvent event = shownEvent(id);
-                    if (event != null) { eventFromMine = false; showPersonalEventDetail(event); }
-                }
-                @Override public void onEvents(long[] ids) { showOverlappingEvents(ids); }
-                @Override public void onMine() { showMineSheet(); }
-                @Override public void onTabChanged(int previous, int current) {
-                    if (previous == 2 && current != 2) eventFromMine = false;
-                }
-            });
-            minePage = new PastelCourseSheet(this, isDarkMode, pastelAccent()).minePage(
-                    () -> {
-                        if (!mayOpenModal()) return;
-                        eventFromMine = true;
-                        showPersonalEventEditor(null);
-                    },
-                    row -> {
-                        if (!mayOpenModal()) return;
-                        // Open the date the user actually tapped, even at a recurrence boundary.
-                        PersonalEvent event = eventAt(row.id, row.sourceDate);
-                        if (event != null) {
-                            eventFromMine = true;
-                            showPersonalEventDetail(event);
-                        }
-                    },
-                    this::showSettingsDialogV2);
-            pastelTimetable.setMinePage(minePage);
-            setContentView(pastelTimetable);
-            return;
-        }
-        boolean compact = isCompactWidth();
-        int sideMargin = contentSideMarginDp();
-        int actionButtonSize = 48;
-        FrameLayout safeFrame = new FrameLayout(this);
-        safeFrame.setBackgroundColor(bgColor());
-        safeFrame.setClipChildren(true);
-        safeFrame.setClipToPadding(true);
-        safeFrame.setOnApplyWindowInsetsListener((view, insets) -> {
-            WindowInsets applied = insets;
-            int horizontalPadding = dp(compact ? 12 : 20);
-            view.setPadding(horizontalPadding, applied.getSystemWindowInsetTop() + dp(16), horizontalPadding, applied.getSystemWindowInsetBottom() + dp(16));
-            return insets;
+            }
+            @Override public void onMine() { showMineSheet(); }
+            @Override public void onTabChanged(int previous, int current) {
+                if (previous == 2 && current != 2) eventFromMine = false;
+            }
         });
-
-        ScrollView pageScroll = new ScrollView(this);
-        pageScroll.setFillViewport(true);
-        pageScroll.setVerticalScrollBarEnabled(false);
-        pageScroll.setClipChildren(true);
-        pageScroll.setClipToPadding(true);
-        pageScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        safeFrame.addView(pageScroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setClipChildren(false);
-        root.setClipToPadding(false);
-        pageScroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(compact ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        header.setGravity(compact ? Gravity.START : Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        headerParams.setMargins(dp(sideMargin), 0, dp(sideMargin), 0);
-        root.addView(header, headerParams);
-
-        LinearLayout titleBlock = new LinearLayout(this);
-        titleBlock.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams titleBlockParams = compact
-                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        header.addView(titleBlock, titleBlockParams);
-
-        TextView title = new TextView(this);
-        title.setText(getString(R.string.main_title));
-        title.setTextColor(primaryTextColor());
-        title.setTextSize(compact ? 28 : 32);
-        title.setTypeface(appTypeface(Typeface.BOLD));
-        title.setLetterSpacing(0f);
-        titleBlock.addView(title);
-
-        summaryText = new TextView(this);
-        summaryText.setTextColor(secondaryTextColor());
-        summaryText.setTextSize(15);
-        summaryText.setTypeface(appTypeface(Typeface.NORMAL));
-        summaryText.setAlpha(0.85f);
-        summaryText.setSingleLine(true);
-        summaryText.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
-                compact ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        summaryParams.setMargins(0, dp(4), 0, 0);
-        titleBlock.addView(summaryText, summaryParams);
-
-        statusChip = new TextView(this);
-        statusChip.setTextSize(13);
-        statusChip.setTypeface(appTypeface(Typeface.BOLD));
-        statusChip.setSingleLine(true);
-        statusChip.setEllipsize(TextUtils.TruncateAt.END);
-        statusChip.setIncludeFontPadding(false);
-        statusChip.setGravity(Gravity.CENTER);
-        statusChip.setPadding(dp(12), dp(5), dp(12), dp(5));
-        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        chipParams.setMargins(0, dp(8), 0, 0);
-        titleBlock.addView(statusChip, chipParams);
-
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(compact ? Gravity.END | Gravity.CENTER_VERTICAL : Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionsParams = compact
-                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (compact) {
-            actionsParams.setMargins(0, dp(12), 0, 0);
-        }
-        header.addView(actions, actionsParams);
-
-        // 主题切换按钮
-        themeToggle = new ImageButton(this);
-        themeToggle.setImageResource(isDarkMode ? R.drawable.ic_sun_outline : R.drawable.ic_moon_outline);
-        themeToggle.setImageTintList(ColorStateList.valueOf(accentColor()));
-        themeToggle.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        themeToggle.setContentDescription(isDarkMode ? getString(R.string.main_switch_to_light) : getString(R.string.main_switch_to_dark));
-        themeToggle.setBackground(interactiveSurfaceBackground(cardColor(), dp(22)));
-        themeToggle.setPadding(dp(10), dp(10), dp(10), dp(10));
-        themeToggle.setOnClickListener(view -> toggleTheme());
-        LinearLayout.LayoutParams themeParams = new LinearLayout.LayoutParams(dp(actionButtonSize), dp(actionButtonSize));
-        themeParams.setMargins(0, 0, dp(10), 0);
-        actions.addView(themeToggle, themeParams);
-
-        ImageButton settingsButton = new ImageButton(this);
-        settingsButton.setImageResource(R.drawable.ic_settings_outline);
-        settingsButton.setImageTintList(ColorStateList.valueOf(accentColor()));
-        settingsButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        settingsButton.setContentDescription(getString(R.string.main_settings));
-        settingsButton.setBackground(interactiveSurfaceBackground(cardColor(), dp(22)));
-        settingsButton.setPadding(dp(11), dp(11), dp(11), dp(11));
-        settingsButton.setOnClickListener(view -> showSettingsDialogV2());
-        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(actionButtonSize), dp(actionButtonSize));
-        settingsParams.setMargins(0, 0, dp(10), 0);
-        actions.addView(settingsButton, settingsParams);
-
-        ImageButton addButton = new ImageButton(this);
-        addButton.setImageResource(R.drawable.ic_plus);
-        addButton.setImageTintList(ColorStateList.valueOf(Color.WHITE));
-        addButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        addButton.setContentDescription(getString(R.string.main_add_course));
-        addButton.setBackground(interactiveButtonBackground(accentColor(), dp(22)));
-        addButton.setPadding(dp(11), dp(11), dp(11), dp(11));
-        addButton.setOnClickListener(view -> showCourseDialog(null));
-        actions.addView(addButton, new LinearLayout.LayoutParams(dp(actionButtonSize), dp(actionButtonSize)));
-
-        // 周切换导航条：‹ 第N周·日期范围 › [回到本周]
-        weekNavRow = new LinearLayout(this);
-        weekNavRow.setOrientation(LinearLayout.HORIZONTAL);
-        weekNavRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams weekNavParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        weekNavParams.setMargins(dp(sideMargin), dp(compact ? 14 : 18), dp(sideMargin), dp(6));
-        root.addView(weekNavRow, weekNavParams);
-
-        weekPrevButton = new ImageButton(this);
-        weekPrevButton.setImageResource(R.drawable.ic_chevron_right);
-        weekPrevButton.setRotation(180f);
-        weekPrevButton.setImageTintList(ColorStateList.valueOf(accentColor()));
-        weekPrevButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        weekPrevButton.setContentDescription(getString(R.string.main_prev_week));
-        weekPrevButton.setBackground(interactiveSurfaceBackground(cardColor(), dp(12)));
-        weekPrevButton.setPadding(dp(9), dp(9), dp(9), dp(9));
-        weekPrevButton.setOnClickListener(view -> stepViewingWeek(-1));
-        LinearLayout.LayoutParams weekPrevParams = new LinearLayout.LayoutParams(dp(36), dp(36));
-        weekPrevParams.setMargins(0, 0, dp(4), 0);
-        weekNavRow.addView(weekPrevButton, weekPrevParams);
-
-        weekRangeText = new TextView(this);
-        weekRangeText.setTextSize(compact ? 13 : 14);
-        weekRangeText.setTypeface(appTypeface(Typeface.BOLD));
-        weekRangeText.setTextColor(primaryTextColor());
-        weekRangeText.setGravity(Gravity.CENTER);
-        weekRangeText.setSingleLine(true);
-        weekRangeText.setEllipsize(TextUtils.TruncateAt.END);
-        weekRangeText.setIncludeFontPadding(false);
-        weekRangeText.setPadding(dp(8), dp(9), dp(8), dp(9));
-        weekRangeText.setBackground(interactiveSurfaceBackground(segmentedTrackColor(), dp(14)));
-        weekRangeText.setContentDescription(getString(R.string.main_choose_week));
-        weekRangeText.setOnClickListener(view -> showWeekPickerDialog());
-        weekNavRow.addView(weekRangeText, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ));
-
-        weekNextButton = new ImageButton(this);
-        weekNextButton.setImageResource(R.drawable.ic_chevron_right);
-        weekNextButton.setImageTintList(ColorStateList.valueOf(accentColor()));
-        weekNextButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        weekNextButton.setContentDescription(getString(R.string.main_next_week));
-        weekNextButton.setBackground(interactiveSurfaceBackground(cardColor(), dp(12)));
-        weekNextButton.setPadding(dp(9), dp(9), dp(9), dp(9));
-        weekNextButton.setOnClickListener(view -> stepViewingWeek(1));
-        LinearLayout.LayoutParams weekNextParams = new LinearLayout.LayoutParams(dp(36), dp(36));
-        weekNextParams.setMargins(dp(4), 0, dp(4), 0);
-        weekNavRow.addView(weekNextButton, weekNextParams);
-
-        weekLiveBadge = new TextView(this);
-        weekLiveBadge.setText(getString(R.string.main_this_week));
-        weekLiveBadge.setTextSize(13);
-        weekLiveBadge.setTypeface(appTypeface(Typeface.BOLD));
-        weekLiveBadge.setTextColor(accentColor());
-        weekLiveBadge.setGravity(Gravity.CENTER);
-        weekLiveBadge.setIncludeFontPadding(false);
-        weekLiveBadge.setContentDescription(getString(R.string.main_back_to_this_week));
-        weekLiveBadge.setPadding(dp(11), dp(9), dp(11), dp(9));
-        weekLiveBadge.setBackground(interactiveTranslucentBackground(
-                withAlpha(accentColor(), isDarkMode ? 64 : 34), dp(14)));
-        weekLiveBadge.setOnClickListener(view -> returnToCurrentWeek());
-        weekLiveBadge.setVisibility(View.GONE);
-        weekNavRow.addView(weekLiveBadge, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        HorizontalScrollView dayScroll = new HorizontalScrollView(this);
-        this.dayScroll = dayScroll;
-        dayScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams dayScrollParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        dayScrollParams.setMargins(dp(sideMargin), dp(compact ? 8 : 10), dp(sideMargin), dp(16));
-        root.addView(dayScroll, dayScrollParams);
-
-        dayTabFrame = new FrameLayout(this);
-        dayTabFrame.setPadding(dp(4), dp(4), dp(4), dp(4));
-        dayTabFrame.setClipChildren(false);
-        dayTabFrame.setClipToPadding(false);
-        dayTabFrame.setBackground(elevatedCardBackground(segmentedTrackColor(), dp(24)));
-        dayScroll.addView(dayTabFrame);
-
-        daySelectionSlider = new View(this);
-        daySelectionSlider.setBackground(elevatedButtonBackground(todayColor(), dp(20)));
-        daySelectionSlider.setClickable(false);
-        dayTabFrame.addView(daySelectionSlider, new FrameLayout.LayoutParams(dp(72), dp(compact ? 48 : 52)));
-
-        dayTabs = new LinearLayout(this);
-        dayTabs.setOrientation(LinearLayout.HORIZONTAL);
-        dayTabFrame.addView(dayTabs);
-
-        courseList = new LinearLayout(this);
-        courseList.setOrientation(LinearLayout.VERTICAL);
-        courseList.setClipChildren(false);
-        courseList.setClipToPadding(false);
-        courseList.setPadding(0, dp(12), 0, dp(18));
-        root.addView(courseList, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        setContentView(safeFrame);
+        minePage = new MyEventsPage(this, isDarkMode, pastelAccent()).create(
+                () -> {
+                    if (!mayOpenModal()) return;
+                    eventFromMine = true;
+                    showPersonalEventEditor(null);
+                },
+                row -> {
+                    if (!mayOpenModal()) return;
+                    // Open the date the user actually tapped, even at a recurrence boundary.
+                    PersonalEvent event = eventAt(row.id, row.sourceDate);
+                    if (event != null) {
+                        eventFromMine = true;
+                        showPersonalEventDetail(event);
+                    }
+                },
+                row -> confirmEventDeletion(row.id, row.sourceDate, false),
+                this::showSettingsDialog);
+        pastelTimetable.setMinePage(minePage);
+        setContentView(pastelTimetable);
     }
 
-    private PastelTimetableView.Entry pastelEntry(Course course, boolean showTeacher) {
+    private TimetableView.Entry pastelEntry(Course course, boolean showTeacher) {
         if (course == null) return null;
-        PastelTimetableView.Entry entry = new PastelTimetableView.Entry();
+        TimetableView.Entry entry = new TimetableView.Entry();
         entry.id = lessonHandle(course);
         entry.day = course.day;
         entry.start = course.period;
@@ -1430,7 +1113,7 @@ public class MainActivity extends AppCompatActivity {
         int week = AgendaDates.week(termStart, start);
         boolean outside = week < 1 || week > calendarTotalWeeks();
         boolean preview = outside || start != currentStart;
-        List<PastelTimetableView.Entry> entries = new ArrayList<>();
+        List<TimetableView.Entry> entries = new ArrayList<>();
         shownLessons.clear();
         boolean showTeacher = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(SHOW_TEACHER_KEY, false);
         LessonSchedule term = displayMode.showsCourses() && !outside ? new LessonSchedule(termStart, calendarEndMillis()) : null;
@@ -1454,12 +1137,11 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         if (preview) featureStatus = getString(R.string.main_feature_preview);
-        String message = outside ? getString(R.string.main_pastel_msg_outside) : preview ? getString(R.string.main_pastel_msg_preview) : getString(R.string.main_pastel_msg_default);
+        String message = outside ? getString(R.string.timetable_notice_outside) : preview ? getString(R.string.timetable_notice_preview) : getString(R.string.timetable_notice_default);
         // Events first: they also set the weekday date order that bind() uses for finished courses.
         bindPastelEvents(start);
         pastelTimetable.bind(entries, new ArrayList<>(periodTimes),
-                (start == currentStart ? getString(R.string.main_this_week_prefix) : "")
-                        + pastelRangeLabel(start, week), preview,
+                weekTitle(start, week, currentStart), preview,
                 canBrowsePastel(start, -1), canBrowsePastel(start, 1), pastelEntry(featured, showTeacher), featureStatus,
                 message, displayMode.showsCourses() && storageLocked, outside);
         pastelTimetable.setCountdown(preview ? -1 : countdownTarget, countdownUntilEnd);
@@ -1468,121 +1150,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void render() {
         refreshBrowseTimeZone();
-        if (pastelTimetable != null) {
-            renderPastelTimetable();
-            return;
-        }
-        renderDayTabs();
-        renderCourseList();
-        renderWeekNav();
-        int count = 0;
-        int filterWeek = viewingWeek != 0 ? viewingWeek : currentTeachingWeek();
-        int today = currentSchoolDay();
-        for (Course course : courses) {
-            if (viewingWeek != 0 && course.temporary) {
-                continue;
-            }
-            if (course.day == selectedDay && courseOccursInTeachingWeek(course, filterWeek)) {
-                count++;
-            }
-        }
-        LessonSchedule term = viewingWeek == 0 ? lessons() : null;
-        long now = System.currentTimeMillis();
-        Course currentCourse = term == null ? null : currentCourseInProgress(term, now);
-        SummaryCourse nextCourse = currentCourse == null && term != null
-                ? nextUpcomingCourseFromToday(term, now) : null;
-        String statusText;
-        if (currentCourse != null) {
-            statusText = getString(R.string.main_status_now, currentCourse.periodLabel(), currentCourse.name);
-        } else if (nextCourse != null) {
-            String dayPrefix;
-            boolean occursToday = startOfDayMillis(nextCourse.startAtMillis) == startOfTodayMillis();
-            if (occursToday) {
-                dayPrefix = selectedDay == today ? "" : getString(R.string.main_today) + " ";
-            } else {
-                dayPrefix = dayNames[nextCourse.day] + " ";
-            }
-            statusText = getString(R.string.main_status_next, dayPrefix,
-                    nextCourse.course.periodLabel(), nextCourse.course.name);
-        } else {
-            statusText = getString(R.string.main_no_upcoming);
-        }
-        int realWeek = currentTeachingWeek();
-        String weekText;
-        if (viewingWeek != 0) {
-            weekText = getString(R.string.main_week_prefix, viewingWeek);
-        } else if (realWeek >= 1 && realWeek <= calendarTotalWeeks()) {
-            weekText = getString(R.string.main_week_prefix, realWeek);
-        } else if (startOfTodayMillis() < calendarStartMillis()) {
-            weekText = getString(R.string.main_not_started_prefix);
-        } else {
-            weekText = getString(R.string.main_break_prefix);
-        }
-        summaryText.setText(getResources().getQuantityString(
-                R.plurals.main_summary_courses, count, weekText, dayNames[selectedDay], count));
-        if (viewingWeek != 0) {
-            updateStatusChip(getString(R.string.main_preview_chip), true);
-        } else if (!notificationsEnabled() && (currentCourse != null || nextCourse != null)) {
-            updateRemindersOffChip(statusText);
-        } else {
-            updateStatusChip(currentCourse != null || nextCourse != null ? statusText : null, false);
-        }
-        renderedTemporalSignature = temporalSignature();
-    }
-
-    /** Keeps the next-course text but flags that no reminder will fire for it. */
-    private void updateRemindersOffChip(String statusText) {
-        if (statusChip == null) {
-            return;
-        }
-        statusChip.setText(getString(R.string.status_reminders_off, statusText));
-        statusChip.setBackground(buttonBackground(withAlpha(secondaryTextColor(), isDarkMode ? 44 : 22), dp(100)));
-        statusChip.setTextColor(secondaryTextColor());
-        statusChip.setContentDescription(getString(R.string.main_reminders_off_desc, statusText));
-        statusChip.setOnClickListener(view -> showRemindersDisabledDialog(null));
-    }
-
-    private void updateStatusChip(String statusText, boolean previewMode) {
-        if (statusChip == null) {
-            return;
-        }
-        statusChip.setContentDescription(null);
-        if (previewMode) {
-            statusChip.setText(statusText);
-            statusChip.setBackground(buttonBackground(tonalContainerColor(), dp(100)));
-            statusChip.setTextColor(accentColor());
-            statusChip.setOnClickListener(view -> returnToCurrentWeek());
-            return;
-        }
-        boolean hasStatus = statusText != null && !statusText.isEmpty();
-        statusChip.setText(hasStatus ? statusText : getString(R.string.main_no_upcoming));
-        int chipBg;
-        int chipFg;
-        if (hasStatus) {
-            chipBg = accentContainerColor();
-            chipFg = accentColor();
-        } else {
-            chipBg = withAlpha(secondaryTextColor(), isDarkMode ? 44 : 22);
-            chipFg = secondaryTextColor();
-        }
-        statusChip.setBackground(buttonBackground(chipBg, dp(100)));
-        statusChip.setTextColor(chipFg);
-        statusChip.setOnClickListener(null);
+        if (pastelTimetable != null) renderPastelTimetable();
     }
 
     private int totalCalendarWeeks() {
         return Math.max(1, calendarTotalWeeks());
-    }
-
-    private int displayedViewingWeek() {
-        if (viewingWeek != 0) {
-            return clamp(viewingWeek, 1, totalCalendarWeeks());
-        }
-        int real = currentTeachingWeek();
-        if (real < 1) {
-            return 1;
-        }
-        return Math.min(real, totalCalendarWeeks());
     }
 
     private long pastelDisplayedStart() {
@@ -1603,6 +1175,11 @@ public class MainActivity extends AppCompatActivity {
         Calendar date = Calendar.getInstance();
         date.setTimeInMillis(AgendaDates.shift(start, delta * 7));
         return date.get(Calendar.YEAR) >= 2000 && date.get(Calendar.YEAR) <= 2100;
+    }
+
+    private String weekTitle(long start, int week, long currentStart) {
+        return (start == currentStart ? getString(R.string.main_this_week_prefix) : "")
+                + pastelRangeLabel(start, week);
     }
 
     private String pastelRangeLabel(long start, int week) {
@@ -1679,71 +1256,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void stepViewingWeek(int delta) {
-        if (pastelTimetable != null) {
-            long start = pastelDisplayedStart();
-            if (canBrowsePastel(start, delta)) browsePastelDate(AgendaDates.shift(start, delta * 7));
-            return;
-        }
-        setViewingWeek(displayedViewingWeek() + delta);
-    }
-
-    private void setViewingWeek(int week) {
-        int total = totalCalendarWeeks();
-        if (week < 1 || week > total) {
-            return;
-        }
-        int from = displayedViewingWeek();
-        int real = currentTeachingWeek();
-        viewingWeek = (real >= 1 && real <= total && real == week) ? 0 : week;
-        if (week == from) {
-            render();
-            return;
-        }
-        render();
-        animateDaySwitch(Integer.compare(week, from));
+        long start = pastelDisplayedStart();
+        if (canBrowsePastel(start, delta)) browsePastelDate(AgendaDates.shift(start, delta * 7));
     }
 
     private void returnToCurrentWeek() {
-        if (pastelTimetable != null) {
-            browsePastelDate(System.currentTimeMillis());
-            return;
-        }
-        if (viewingWeek == 0) {
-            return;
-        }
-        int from = displayedViewingWeek();
-        viewingWeek = 0;
-        pastelBrowseDate = 0;
-        render();
-        animateDaySwitch(Integer.compare(displayedViewingWeek(), from));
-    }
-
-    private String weekRangeLabel(int week) {
-        long start = AgendaDates.shift(TimetableRules.weekAnchorMillis(calendarStartMillis()), (week - 1) * 7);
-        long end = AgendaDates.shift(start, 6);
-        SimpleDateFormat format = new SimpleDateFormat("M.d", Locale.CHINA);
-        return getString(R.string.main_week_range, week, format.format(new java.util.Date(start)),
-                format.format(new java.util.Date(end)));
-    }
-
-    private void renderWeekNav() {
-        if (weekRangeText == null) {
-            return;
-        }
-        boolean previewing = viewingWeek != 0;
-        int week = displayedViewingWeek();
-        int total = totalCalendarWeeks();
-        weekRangeText.setText(weekRangeLabel(week));
-        weekRangeText.setTextColor(previewing ? accentColor() : primaryTextColor());
-        weekRangeText.setBackground(interactiveSurfaceBackground(
-                previewing ? tonalContainerColor() : segmentedTrackColor(), dp(14)));
-        boolean canPrev = week > 1;
-        boolean canNext = week < total;
-        weekPrevButton.setEnabled(canPrev);
-        weekPrevButton.setAlpha(canPrev ? 1f : 0.35f);
-        weekNextButton.setEnabled(canNext);
-        weekNextButton.setAlpha(canNext ? 1f : 0.35f);
-        weekLiveBadge.setVisibility(previewing ? View.VISIBLE : View.GONE);
+        browsePastelDate(System.currentTimeMillis());
     }
 
     private void showWeekPickerDialog() {
@@ -1754,9 +1272,7 @@ public class MainActivity extends AppCompatActivity {
         Bundle restored = pendingSettingsRestore;
         pendingSettingsRestore = null;
         final Runnable[] clearDraft = {() -> { }};
-        long browsed = pastelTimetable != null ? pastelBrowseDate
-                : WeekBrowseRules.selectWeek(calendarStartMillis(), calendarTotalWeeks(),
-                        displayedViewingWeek(), System.currentTimeMillis()).targetDateMillis;
+        long browsed = pastelBrowseDate;
         android.app.Dialog dialog = WeekPickerDialog.create(this, isDarkMode, pastelAccent(),
                 calendarStartMillis(), calendarTotalWeeks(), browsed, new WeekPickerDialog.Actions() {
                     @Override public void onSelect(WeekBrowseRules.Selection selection) {
@@ -1801,7 +1317,6 @@ public class MainActivity extends AppCompatActivity {
             if (pastelTimetable.isMine() && System.currentTimeMillis() >= nextMineOccurrenceRefresh) refreshMinePage();
             pastelTimetable.tick();
         }
-        invalidateCourseProgressViews(courseList);
     }
 
     private String temporalSignature() {
@@ -1818,30 +1333,8 @@ public class MainActivity extends AppCompatActivity {
                             .append('=').append(projectedState(course, seconds).ordinal());
                 }
             }
-        } else {
-            signature.append(displayedViewingWeek()).append(':').append(viewingWeek).append(':')
-                    .append(currentSchoolDay()).append(':').append(selectedDay);
-            for (Course course : courses) {
-                signature.append('|').append(course.id).append('/').append(course.sourceDate)
-                        .append('=').append(courseTemporalState(course).ordinal());
-            }
         }
         return signature.toString();
-    }
-
-    private void invalidateCourseProgressViews(View view) {
-        if (view == null) {
-            return;
-        }
-        if (view instanceof CourseProgressView) {
-            view.invalidate();
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                invalidateCourseProgressViews(group.getChildAt(i));
-            }
-        }
     }
 
     private void scheduleMinuteTick() {
@@ -1882,907 +1375,9 @@ public class MainActivity extends AppCompatActivity {
         selectedDay = testCourse.day;
     }
 
-    private void renderDayTabs() {
-        dayTabs.removeAllViews();
-        boolean compact = isCompactWidth();
-        int today = currentSchoolDay();
-        for (int i = 0; i < dayNames.length; i++) {
-            final int day = i;
-            LinearLayout tabContainer = new LinearLayout(this);
-            tabContainer.setOrientation(LinearLayout.VERTICAL);
-            tabContainer.setGravity(Gravity.CENTER);
-            tabContainer.setPadding(dp(4), dp(compact ? 7 : 8), dp(4), dp(compact ? 7 : 8));
-
-            // 状态：今天用深蓝色，选中用青绿色
-            int textColor;
-            boolean isToday = day == today;
-            boolean isSelected = day == selectedDay;
-
-            if (isSelected) {
-                textColor = accentColor();
-            } else if (isToday) {
-                textColor = todayColor();
-            } else {
-                textColor = secondaryTextColor();
-            }
-
-            tabContainer.setBackground(buttonBackground(Color.TRANSPARENT, dp(18)));
-            tabContainer.setSelected(isSelected);
-            tabContainer.setContentDescription(dayNames[i]
-                    + (isToday ? getString(R.string.main_today_suffix) : "")
-                    + (isSelected ? getString(R.string.main_selected_suffix) : ""));
-            tabContainer.setOnClickListener(view -> switchToDay(day));
-
-            TextView dayText = new TextView(this);
-            dayText.setText(dayNames[i]);
-            dayText.setTextSize(compact ? 15 : 16);
-            dayText.setGravity(Gravity.CENTER);
-            dayText.setTypeface(appTypeface(Typeface.BOLD));
-            dayText.setTextColor(textColor);
-            tabContainer.addView(dayText);
-
-            // 今天添加小圆点指示器，颜色跟随文字状态
-            View todayMarker = new View(this);
-            int markerColor = isSelected ? accentColor() : todayColor();
-            todayMarker.setBackground(buttonBackground(isToday ? markerColor : Color.TRANSPARENT, dp(3)));
-            LinearLayout.LayoutParams markerParams = new LinearLayout.LayoutParams(dp(5), dp(5));
-            markerParams.setMargins(0, dp(4), 0, 0);
-            tabContainer.addView(todayMarker, markerParams);
-
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(compact ? 62 : 70), dp(compact ? 48 : 52));
-            params.setMargins(0, 0, dp(2), 0);
-            dayTabs.addView(tabContainer, params);
-        }
-        boolean shouldAnimateSlider = animateDaySlider;
-        animateDaySlider = false;
-        dayTabs.post(() -> {
-            updateDaySelectionSlider(shouldAnimateSlider);
-            if (selectedDay != lastAutoScrolledDay) {
-                scrollSelectedDayIntoView();
-                lastAutoScrolledDay = selectedDay;
-            }
-        });
-    }
-
-    private void scrollSelectedDayIntoView() {
-        if (dayScroll == null || dayTabs == null) {
-            return;
-        }
-        if (selectedDay < 0 || selectedDay >= dayTabs.getChildCount()) {
-            return;
-        }
-        View selectedTab = dayTabs.getChildAt(selectedDay);
-        if (selectedTab.getWidth() <= 0) {
-            return;
-        }
-        // 让选中日期居中显示：计算选中标签相对整个标签条的偏移
-        int tabLeft = selectedTab.getLeft();
-        int tabWidth = selectedTab.getWidth();
-        int scrollWidth = dayScroll.getWidth();
-        if (scrollWidth <= 0) {
-            return;
-        }
-        int targetScroll = tabLeft - (scrollWidth - tabWidth) / 2;
-        dayScroll.smoothScrollTo(Math.max(0, targetScroll), 0);
-    }
-
-    private void switchToDay(int day) {
-        day = normalizeDayIndex(day);
-        if (day == selectedDay) {
-            return;
-        }
-        int direction = daySwitchDirection(day);
-        switchToDay(day, direction);
-    }
-
-    private void switchToDay(int day, int direction) {
-        day = normalizeDayIndex(day);
-        if (day == selectedDay) {
-            return;
-        }
-        resetCourseListAnimation();
-        animateDaySlider = true;
-        selectedDay = day;
-        render();
-        animateDaySwitch(direction);
-    }
-
-    private int daySwitchDirection(int day) {
-        return day >= selectedDay ? 1 : -1;
-    }
-
-    private void resetCourseListAnimation() {
-        if (courseList == null) {
-            return;
-        }
-        courseList.animate().cancel();
-        courseList.setAlpha(1f);
-        courseList.setTranslationX(0f);
-        courseList.setLayerType(View.LAYER_TYPE_NONE, null);
-    }
-
-    private void updateDaySelectionSlider(boolean animate) {
-        if (daySelectionSlider == null || dayTabs == null || selectedDay < 0 || selectedDay >= dayTabs.getChildCount()) {
-            return;
-        }
-        View selectedTab = dayTabs.getChildAt(selectedDay);
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) daySelectionSlider.getLayoutParams();
-        params.width = selectedTab.getWidth();
-        params.height = selectedTab.getHeight();
-        daySelectionSlider.setLayoutParams(params);
-        daySelectionSlider.setBackground(elevatedCardBackground(tonalContainerColor(), dp(20)));
-
-        float target = selectedTab.getLeft();
-        daySelectionSlider.animate().cancel();
-        if (animate && animationsEnabled()) {
-            daySelectionSlider.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            daySelectionSlider.animate()
-                    .translationX(target)
-                    .setDuration(280L)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
-                    .withEndAction(() -> daySelectionSlider.setLayerType(View.LAYER_TYPE_NONE, null))
-                    .start();
-        } else {
-            daySelectionSlider.setTranslationX(target);
-            daySelectionSlider.setLayerType(View.LAYER_TYPE_NONE, null);
-        }
-    }
-
-    private void animateDaySwitch(int direction) {
-        if (courseList == null) return;
-        if (!animationsEnabled()) {
-            resetCourseListAnimation();
-            return;
-        }
-        float offset = dp(18) * (direction >= 0 ? 1 : -1);
-        courseList.animate().cancel();
-        courseList.setAlpha(1f);
-        courseList.setTranslationX(offset);
-        courseList.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        courseList.animate()
-                .translationX(0f)
-                .setDuration(260L)
-                .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
-                .withEndAction(() -> {
-                    courseList.setAlpha(1f);
-                    courseList.setTranslationX(0f);
-                    courseList.setLayerType(View.LAYER_TYPE_NONE, null);
-                })
-                .start();
-    }
-
-    private void renderCourseList() {
-        cancelCourseCardAnimations(courseList);
-        courseList.removeAllViews();
-        List<Course> dayCourses = new ArrayList<>();
-        if (storageLocked) {
-            TextView warning = new TextView(this);
-            warning.setText(getString(R.string.main_storage_locked_warning));
-            warning.setTextSize(15);
-            warning.setTextColor(dangerColor());
-            warning.setGravity(Gravity.CENTER);
-            warning.setBackground(elevatedCardBackground(dangerContainerColor(), dp(16)));
-            warning.setPadding(dp(24), dp(32), dp(24), dp(32));
-            warning.setLineSpacing(dp(4), 1.0f);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            params.setMargins(0, dp(8), 0, 0);
-            courseList.addView(warning, params);
-            return;
-        }
-
-        int currentWeek = viewingWeek != 0 ? viewingWeek : currentTeachingWeek();
-        for (Course course : courses) {
-            if (viewingWeek != 0 && course.temporary) {
-                continue;
-            }
-            if (course.day == selectedDay && courseOccursInTeachingWeek(course, currentWeek)) {
-                dayCourses.add(course);
-            }
-        }
-        Collections.sort(dayCourses, (left, right) -> {
-            int result = Integer.compare(left.temporary ? 0 : 1, right.temporary ? 0 : 1);
-            if (result == 0) result = Integer.compare(left.period, right.period);
-            if (result == 0) result = Integer.compare(left.endPeriod, right.endPeriod);
-            if (result == 0) result = left.name.compareTo(right.name);
-            return result;
-        });
-
-        if (dayCourses.isEmpty()) {
-            MaterialCardView emptyState = new MaterialCardView(this);
-            emptyState.setCardBackgroundColor(cardColor());
-            emptyState.setCardElevation(dp(1));
-            emptyState.setRadius(dp(24));
-            emptyState.setStrokeColor(borderColor());
-            emptyState.setStrokeWidth(dp(1));
-            emptyState.setContentPadding(dp(24), dp(48), dp(24), dp(48));
-
-            LinearLayout content = new LinearLayout(this);
-            content.setOrientation(LinearLayout.VERTICAL);
-            content.setGravity(Gravity.CENTER);
-            emptyState.addView(content, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-
-            FrameLayout emptyIconSurface = new FrameLayout(this);
-            emptyIconSurface.setBackground(buttonBackground(accentContainerColor(), dp(36)));
-            content.addView(emptyIconSurface, new LinearLayout.LayoutParams(dp(72), dp(72)));
-
-            ImageView emptyIcon = new ImageView(this);
-            emptyIcon.setImageResource(R.drawable.ic_calendar_outline);
-            emptyIcon.setImageTintList(ColorStateList.valueOf(accentColor()));
-            emptyIcon.setScaleType(ImageView.ScaleType.CENTER);
-            emptyIcon.setContentDescription(getString(R.string.main_no_courses));
-            emptyIconSurface.addView(emptyIcon, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
-
-            TextView emptyTitle = new TextView(this);
-            emptyTitle.setText(getString(R.string.main_no_courses));
-            emptyTitle.setTextSize(18);
-            emptyTitle.setTypeface(appTypeface(Typeface.BOLD));
-            emptyTitle.setTextColor(primaryTextColor());
-            emptyTitle.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            titleParams.setMargins(0, dp(20), 0, 0);
-            content.addView(emptyTitle, titleParams);
-
-            TextView emptyDate = new TextView(this);
-            emptyDate.setText(selectedDayDateLabel());
-            emptyDate.setTextSize(14);
-            emptyDate.setTypeface(appTypeface(Typeface.NORMAL));
-            emptyDate.setTextColor(secondaryTextColor());
-            emptyDate.setGravity(Gravity.CENTER);
-            emptyDate.setSingleLine(true);
-            LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            dateParams.setMargins(0, dp(6), 0, dp(24));
-            content.addView(emptyDate, dateParams);
-
-            LinearLayout buttonRow = new LinearLayout(this);
-            buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-            buttonRow.setGravity(Gravity.CENTER);
-
-            TextView addCta = new TextView(this);
-            addCta.setText(getString(R.string.main_add_course_cta));
-            addCta.setTextSize(15);
-            addCta.setTypeface(appTypeface(Typeface.BOLD));
-            addCta.setTextColor(Color.WHITE);
-            addCta.setGravity(Gravity.CENTER);
-            addCta.setBackground(interactiveButtonBackground(accentColor(), dp(14)));
-            addCta.setPadding(dp(22), dp(12), dp(22), dp(12));
-            addCta.setOnClickListener(v -> showCourseDialog(null));
-
-            TextView importCta = new TextView(this);
-            importCta.setText(getString(R.string.import_pdf_cta));
-            importCta.setTextSize(15);
-            importCta.setTypeface(appTypeface(Typeface.BOLD));
-            importCta.setTextColor(accentColor());
-            importCta.setGravity(Gravity.CENTER);
-            importCta.setBackground(interactiveTranslucentBackground(
-                    accentContainerColor(), dp(14)));
-            importCta.setPadding(dp(22), dp(12), dp(22), dp(12));
-            importCta.setOnClickListener(v -> openPdfPicker());
-
-            LinearLayout.LayoutParams addCtaParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            addCtaParams.setMargins(0, 0, dp(10), 0);
-            buttonRow.addView(addCta, addCtaParams);
-            buttonRow.addView(importCta);
-
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            rowParams.setMargins(0, dp(20), 0, 0);
-            content.addView(buttonRow, rowParams);
-
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            params.setMargins(0, dp(8), 0, 0);
-            courseList.addView(emptyState, params);
-            return;
-        }
-
-        for (Course course : dayCourses) {
-            courseList.addView(createCourseCard(course));
-        }
-    }
-
-    private View createCourseCard(Course course) {
-        TimetableRules.TemporalState temporalState = courseTemporalState(course);
-        boolean active = temporalState == TimetableRules.TemporalState.REMINDER_WINDOW
-                || temporalState == TimetableRules.TemporalState.IN_PROGRESS;
-        boolean completed = temporalState == TimetableRules.TemporalState.COMPLETED;
-        boolean compact = isCompactWidth();
-        int minHeightDp = active ? (compact ? 142 : 150) : (compact ? 92 : 100);
-        BoundedMaterialCardView shell = new BoundedMaterialCardView(this);
-        shell.setMinimumHeight(dp(minHeightDp));
-        // 仅进行中卡片锁定最大高度（稳定倒计时/进度动画）；
-        // 普通与灰化卡片高度随内容自适应，两行课程名 + 时间胶囊 + 信息行不再被裁切，
-        // 系统大字号、竖屏窄屏同样安全。
-        shell.setMaxHeightPx(active ? dp(compact ? 158 : 168) : 0);
-        shell.setRadius(dp(active ? 28 : 24));
-        shell.setCardElevation(dp(active ? 5 : 1));
-        shell.setCardBackgroundColor(active
-                ? (CoursePalette.isMuted(course.color) ? CoursePalette.mutedSurface(course.color, true) : course.color)
-                : mixColor(cardColor(), course.color, isDarkMode ? 0.08f : 0.04f));
-        shell.setStrokeWidth(dp(1));
-        shell.setStrokeColor(active
-                ? Color.argb(90, 255, 255, 255)
-                : mixColor(borderColor(), course.color, isDarkMode ? 0.20f : 0.12f));
-        shell.setClipChildren(true);
-        shell.setClipToPadding(true);
-        shell.setClipToOutline(true);
-        shell.setClickable(false);
-
-        if (active) {
-            shell.addView(createCurrentCourseProgressLayer(course), new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-        }
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setClipChildren(true);
-        card.setClipToPadding(true);
-        card.setPadding(
-                dp(active ? (compact ? 16 : 20) : (compact ? 14 : 16)),
-                dp(active ? (compact ? 20 : 22) : (compact ? 14 : 16)),
-                dp(active ? (compact ? 16 : 20) : (compact ? 14 : 16)),
-                dp(active ? (compact ? 20 : 22) : (compact ? 14 : 16))
-        );
-        shell.addView(card, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL
-        ));
-
-        // 左侧彩色节次徽章
-        LinearLayout badge = new LinearLayout(this);
-        badge.setOrientation(LinearLayout.VERTICAL);
-        badge.setGravity(Gravity.CENTER);
-        badge.setPadding(dp(compact ? 10 : 12), dp(8), dp(compact ? 10 : 12), dp(8));
-        badge.setBackground(buttonBackground(active ? Color.argb(64, 255, 255, 255) : course.color, dp(active ? 20 : 16)));
-
-        TextView periodNum = new TextView(this);
-        String periodNumText;
-        if (course.endPeriod > course.period) {
-            periodNumText = String.format(Locale.CHINA, "%d-%d", course.period, course.endPeriod);
-        } else {
-            periodNumText = String.valueOf(course.period);
-        }
-        periodNum.setText(periodNumText);
-        int badgeInk = !active && CoursePalette.isMuted(course.color)
-                ? CoursePalette.readableInk(course.color) : Color.WHITE;
-        periodNum.setTextColor(badgeInk);
-        periodNum.setTypeface(appTypeface(Typeface.BOLD));
-        float periodNumSize = active ? (compact ? 21 : 22) : (compact ? 19 : 20);
-        if (periodNumText.length() >= 5) {
-            periodNumSize = active ? (compact ? 14 : 15) : (compact ? 13 : 14);
-        } else if (periodNumText.length() >= 3) {
-            periodNumSize = active ? (compact ? 16 : 17) : (compact ? 15 : 16);
-        }
-        periodNum.setTextSize(periodNumSize);
-        periodNum.setLetterSpacing(0f);
-        periodNum.setGravity(Gravity.CENTER);
-        periodNum.setSingleLine(true);
-        periodNum.setIncludeFontPadding(false);
-        badge.addView(periodNum, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        TextView periodLabel = new TextView(this);
-        periodLabel.setText(getString(R.string.main_period_badge_label));
-        periodLabel.setTextColor(badgeInk);
-        periodLabel.setTextSize(12);
-        periodLabel.setTypeface(appTypeface(Typeface.NORMAL));
-        periodLabel.setAlpha(active ? 0.95f : 0.9f);
-        periodLabel.setGravity(Gravity.CENTER);
-        periodLabel.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        labelParams.setMargins(0, dp(2), 0, 0);
-        badge.addView(periodLabel, labelParams);
-
-        card.addView(badge, new LinearLayout.LayoutParams(dp(active ? 64 : 56), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // 中间课程信息
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        info.setClipChildren(true);
-        info.setClipToPadding(true);
-        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        infoParams.setMargins(dp(compact ? 12 : 16), 0, dp(compact ? 8 : 12), 0);
-        card.addView(info, infoParams);
-
-        TextView name = new TextView(this);
-        name.setText(course.name);
-        name.setTextColor(active ? Color.WHITE : primaryTextColor());
-        name.setTextSize(active ? (compact ? 20 : 21) : (compact ? 17 : 18));
-        name.setTypeface(appTypeface(Typeface.BOLD));
-        name.setLetterSpacing(0f);
-        name.setMaxLines(active ? 1 : 2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(name);
-
-        TextView time = new TextView(this);
-        time.setText(periodRangeTime(course));
-        time.setTextColor(active ? Color.WHITE : accentColor());
-        time.setTextSize(12);
-        time.setTypeface(appTypeface(Typeface.BOLD));
-        time.setSingleLine(true);
-        time.setEllipsize(TextUtils.TruncateAt.END);
-        time.setIncludeFontPadding(false);
-        time.setGravity(Gravity.CENTER);
-        time.setPadding(dp(9), dp(4), dp(9), dp(4));
-        time.setBackground(buttonBackground(
-                active ? Color.argb(40, 255, 255, 255) : tonalContainerColor(), dp(9)));
-        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        timeParams.setMargins(0, dp(6), 0, 0);
-        info.addView(time, timeParams);
-
-        if (active) {
-            View remaining = createRemainingCountdownView(course, compact);
-            LinearLayout.LayoutParams remainingParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            remainingParams.setMargins(0, dp(6), 0, 0);
-            info.addView(remaining, remainingParams);
-        }
-
-        String detailText = courseDetailText(course);
-        if (!detailText.equals(periodRangeTime(course))) {
-            TextView detail = new TextView(this);
-            String secondary = course.secondaryText();
-            detail.setText(secondary);
-            detail.setTextColor(active ? Color.WHITE : secondaryTextColor());
-            detail.setTextSize(active ? (compact ? 14 : 15) : 14);
-            detail.setTypeface(appTypeface(Typeface.NORMAL));
-            detail.setAlpha(active ? 0.88f : 0.85f);
-            detail.setSingleLine(true);
-            detail.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            detailParams.setMargins(0, dp(6), 0, 0);
-            info.addView(detail, detailParams);
-        }
-
-        // 右侧编辑按钮
-        ImageButton edit = new ImageButton(this);
-        edit.setImageResource(R.drawable.ic_more_horizontal);
-        edit.setImageTintList(ColorStateList.valueOf(active ? Color.argb(225, 255, 255, 255) : secondaryTextColor()));
-        edit.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        edit.setBackground(interactiveSurfaceBackground(active
-                ? Color.argb(34, 255, 255, 255)
-                : withAlpha(secondaryTextColor(), isDarkMode ? 22 : 12), dp(18)));
-        edit.setPadding(dp(12), dp(12), dp(12), dp(12));
-        edit.setContentDescription(getString(R.string.main_edit_course));
-        edit.setOnClickListener(view -> showCourseDialog(course));
-        card.addView(edit, new LinearLayout.LayoutParams(dp(48), dp(48)));
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        params.setMargins(dp(contentSideMarginDp()), 0, dp(contentSideMarginDp()), dp(active ? 18 : 12));
-        shell.setLayoutParams(params);
-        if (completed) {
-            shell.setForeground(completedCourseFilterBackground(dp(active ? 28 : 18)));
-        }
-        boolean approaching = temporalState == TimetableRules.TemporalState.REMINDER_WINDOW;
-        boolean shakeEnabled = approaching && animationsEnabled();
-        if (shakeEnabled) {
-            attachShakeStopDoubleTap(shell, course);
-        }
-        if (shakeEnabled && !isShakeStopped(course)) {
-            applyUpcomingCourseShake(shell, course);
-        }
-        return shell;
-    }
-
-    private View createCurrentCourseProgressLayer(Course course) {
-        return new CourseProgressView(course);
-    }
-
-    private View createRemainingCountdownView(Course course, boolean compact) {
-        return new CountdownRow(course, compact);
-    }
-
-    private CountdownState remainingCountdownState(Course course) {
-        int start = courseStartSeconds(course);
-        int end = courseEndSeconds(course);
-        int now = currentSeconds();
-        if (start < 0 || end < 0) {
-            return CountdownState.plain(getString(R.string.main_countdown_end_unknown));
-        }
-        if (now < start) {
-            return countdownStateForRemaining(true, start - now);
-        }
-        if (now >= end) {
-            return CountdownState.plain(getString(R.string.main_class_over));
-        }
-        return countdownStateForRemaining(false, end - now);
-    }
-
-    private CountdownState countdownStateForRemaining(boolean starts, int remainingSeconds) {
-        String prefix = starts
-                ? getString(R.string.main_countdown_start_prefix)
-                : getString(R.string.main_countdown_end_prefix);
-        if (remainingSeconds <= 0) {
-            return CountdownState.plain(starts ? getString(R.string.main_starting_soon) : getString(R.string.main_class_over));
-        }
-        if (remainingSeconds < COUNTDOWN_SECONDS_THRESHOLD) {
-            int minutes = remainingSeconds / 60;
-            int seconds = remainingSeconds % 60;
-            String numberPrefix = minutes > 0 ? getString(R.string.main_countdown_prefix_minutes, prefix, minutes) : prefix;
-            return CountdownState.seconds(
-                    numberPrefix,
-                    String.valueOf(seconds),
-                    getString(R.string.main_countdown_seconds_suffix),
-                    starts ? "start" : "end",
-                    remainingSeconds
-            );
-        }
-
-        int totalMinutes = Math.max(1, (remainingSeconds + 59) / 60);
-        int hours = totalMinutes / 60;
-        int minutes = totalMinutes % 60;
-        if (hours > 0 && minutes > 0) {
-            return CountdownState.plain(getString(R.string.main_countdown_hm, prefix, hours, minutes));
-        }
-        if (hours > 0) {
-            return CountdownState.plain(getString(R.string.main_countdown_h, prefix, hours));
-        }
-        return CountdownState.plain(getString(R.string.main_countdown_m, prefix, totalMinutes));
-    }
-
-    private TextView createCountdownTextView(boolean compact) {
-        TextView text = new TextView(this);
-        text.setTextColor(Color.argb(245, 255, 255, 255));
-        text.setTextSize(compact ? 14 : 15);
-        text.setTypeface(appTypeface(Typeface.BOLD));
-        text.setGravity(Gravity.CENTER_VERTICAL);
-        text.setIncludeFontPadding(false);
-        text.setSingleLine(true);
-        text.setEllipsize(TextUtils.TruncateAt.END);
-        return text;
-    }
-
-    private String countdownKey(Course course, String phase) {
-        long id = course.id != 0L
-                ? course.id
-                : ((long) (course.name == null ? 0 : course.name.hashCode()) << 32)
-                ^ (course.day * 131L + course.period * 17L + course.endPeriod);
-        return id + ":" + phase + ":" + course.day + ":" + course.period + ":" + course.endPeriod;
-    }
-
-    private CountdownSnapshot recentCountdownSnapshot(String key) {
-        CountdownSnapshot snapshot = countdownSnapshots.get(key);
-        if (snapshot == null) {
-            return null;
-        }
-        long age = android.os.SystemClock.uptimeMillis() - snapshot.updatedAtMillis;
-        return age <= PROGRESS_REFRESH_MS + COUNTDOWN_REFRESH_MS * 2L ? snapshot : null;
-    }
-
-    private void rememberCountdownSnapshot(String key, String secondsText) {
-        if (countdownSnapshots.size() > MAX_COURSES * 4) {
-            countdownSnapshots.clear();
-        }
-        countdownSnapshots.put(key, new CountdownSnapshot(secondsText, android.os.SystemClock.uptimeMillis()));
-    }
-
-    private String remainingUntilClassEndsText(Course course) {
-        int start = courseStartMinutes(course);
-        int end = courseEndMinutes(course);
-        int now = currentMinutes();
-        if (start < 0 || end < 0) {
-            return getString(R.string.main_countdown_end_unknown);
-        }
-        if (now < start) {
-            return remainingUntilClassStartsText(start - now);
-        }
-        if (now >= end) {
-            return getString(R.string.main_class_over);
-        }
-        int remaining = end - now;
-        if (remaining <= 0) {
-            return getString(R.string.main_countdown_end_under_minute);
-        }
-        int hours = remaining / 60;
-        int minutes = remaining % 60;
-        if (hours > 0 && minutes > 0) {
-            return getString(R.string.main_countdown_hm, getString(R.string.main_countdown_end_prefix), hours, minutes);
-        }
-        if (hours > 0) {
-            return getString(R.string.main_countdown_h, getString(R.string.main_countdown_end_prefix), hours);
-        }
-        return getString(R.string.main_countdown_m, getString(R.string.main_countdown_end_prefix), minutes);
-    }
-
-    private String remainingUntilClassStartsText(int remaining) {
-        if (remaining <= 0) {
-            return getString(R.string.main_starting_soon);
-        }
-        int hours = remaining / 60;
-        int minutes = remaining % 60;
-        if (hours > 0 && minutes > 0) {
-            return getString(R.string.main_countdown_hm, getString(R.string.main_countdown_start_prefix), hours, minutes);
-        }
-        if (hours > 0) {
-            return getString(R.string.main_countdown_h, getString(R.string.main_countdown_start_prefix), hours);
-        }
-        return getString(R.string.main_countdown_m, getString(R.string.main_countdown_start_prefix), minutes);
-    }
-
-    private boolean isCourseApproachingStart(Course course) {
-        return courseTemporalState(course) == TimetableRules.TemporalState.REMINDER_WINDOW;
-    }
-
-    private TimetableRules.TemporalState courseTemporalState(Course course) {
-        if (viewingWeek != 0) {
-            // 预览模式：不做实时状态，只按日期比较（过去灰化 / 未来正常）
-            int previewWeek = clamp(viewingWeek, 1, calendarTotalWeeks());
-            if (!courseOccursInTeachingWeek(course, previewWeek)) {
-                return TimetableRules.TemporalState.UNAVAILABLE;
-            }
-            return courseDateMillisForWeek(course.day, previewWeek) < startOfTodayMillis()
-                    ? TimetableRules.TemporalState.COMPLETED
-                    : TimetableRules.TemporalState.UPCOMING;
-        }
-        int currentWeek = currentTeachingWeek();
-        boolean occursThisWeek = course.temporary
-                || (!course.invalidWeeks && courseOccursInTeachingWeek(course, currentWeek));
-        int dateComparison;
-        if (course.temporary) {
-            dateComparison = Integer.compare(course.day, currentSchoolDay());
-        } else if (occursThisWeek) {
-            dateComparison = Long.compare(
-                    courseDateMillisForWeek(course.day, currentWeek),
-                    startOfTodayMillis()
-            );
-        } else {
-            dateComparison = 0;
-        }
-        return TimetableRules.temporalStateForDateComparison(
-                occursThisWeek,
-                dateComparison,
-                courseStartSeconds(course),
-                courseEndSeconds(course),
-                currentSeconds(),
-                upcomingShakeStartMinutes(course) * 60
-        );
-    }
-
-    private void attachShakeStopDoubleTap(View target, Course course) {
-        final float[] downX = new float[1];
-        final float[] downY = new float[1];
-        target.setContentDescription(getString(R.string.main_shake_stop_desc, course.name));
-        target.setOnClickListener(view -> stopCourseShake(view, course));
-        target.setOnTouchListener((view, event) -> {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                downX[0] = event.getX();
-                downY[0] = event.getY();
-                return true;
-            }
-            if (action != MotionEvent.ACTION_UP) {
-                return true;
-            }
-            if (Math.abs(event.getX() - downX[0]) > dp(10) || Math.abs(event.getY() - downY[0]) > dp(10)) {
-                return true;
-            }
-            String key = courseInteractionKey(course);
-            long now = android.os.SystemClock.uptimeMillis();
-            Long lastTap = lastShakeTapMillisByKey.get(key);
-            if (lastTap != null
-                    && now - lastTap <= android.view.ViewConfiguration.getDoubleTapTimeout()) {
-                lastShakeTapMillisByKey.remove(key);
-                view.performClick();
-                return true;
-            }
-            if (lastShakeTapMillisByKey.size() > MAX_COURSES * 2) {
-                lastShakeTapMillisByKey.clear();
-            }
-            lastShakeTapMillisByKey.put(key, now);
-            return true;
-        });
-        target.setClickable(true);
-    }
-
-    private void stopCourseShake(View target, Course course) {
-        if (stoppedShakeKeys.size() > MAX_COURSES * 2) {
-            stoppedShakeKeys.clear();
-        }
-        stoppedShakeKeys.put(courseInteractionKey(course), android.os.SystemClock.uptimeMillis());
-        cancelCourseCardAnimations(target);
-        Toast.makeText(this, getString(R.string.main_shake_stopped), Toast.LENGTH_SHORT).show();
-        target.post(this::render);
-    }
-
-    private boolean isShakeStopped(Course course) {
-        if (!isCourseApproachingStart(course)) {
-            clearShakeStop(course);
-            return false;
-        }
-        return stoppedShakeKeys.containsKey(courseInteractionKey(course));
-    }
-
-    private void clearShakeStop(Course course) {
-        String key = courseInteractionKey(course);
-        stoppedShakeKeys.remove(key);
-        lastShakeTapMillisByKey.remove(key);
-    }
-
-    private String courseInteractionKey(Course course) {
-        Calendar calendar = Calendar.getInstance();
-        String identity = course.id != 0L
-                ? String.valueOf(course.id)
-                : String.valueOf(course.name);
-        return calendar.get(Calendar.YEAR)
-                + ":" + calendar.get(Calendar.DAY_OF_YEAR)
-                + ":" + identity
-                + ":" + course.day
-                + ":" + course.period
-                + ":" + course.endPeriod
-                + ":" + course.customStartMinutes
-                + ":" + course.customEndMinutes;
-    }
-
-    private void applyUpcomingCourseShake(View target, Course course) {
-        if (!animationsEnabled()) {
-            return;
-        }
-        int start = courseStartMinutes(course);
-        int remaining = Math.max(0, start - currentMinutes());
-        int window = Math.max(1, upcomingShakeStartMinutes(course));
-        float rawIntensity = 1f - Math.min(window, remaining) / (float) window;
-        float intensity = rawIntensity * rawIntensity;
-        float density = getResources().getDisplayMetrics().density;
-        float xAmplitude = (0.35f + 5.9f * intensity) * density;
-        float yAmplitude = (0.18f + 3.6f * intensity) * density;
-        long duration = Math.max(980L, (long) (2800L - 1400L * intensity));
-        int repeatCount = BuildConfig.ENABLE_TEST_COURSE && course.temporary
-                ? 24
-                : 1 + Math.round(2f * intensity);
-        java.util.Random random = new java.util.Random(
-                System.nanoTime() ^ (course.name == null ? 0 : course.name.hashCode())
-        );
-        float[][] path = new float[2][7];
-        fillRandomFloatingPath(path, random, xAmplitude, yAmplitude);
-        android.animation.ValueAnimator shake = android.animation.ValueAnimator.ofFloat(0f, 1f);
-        shake.setDuration(duration);
-        shake.setRepeatCount(repeatCount);
-        shake.setRepeatMode(android.animation.ValueAnimator.RESTART);
-        shake.setStartDelay(Math.abs(course.name == null ? 0 : course.name.hashCode()) % 180);
-        shake.setInterpolator(new android.view.animation.LinearInterpolator());
-        shake.addUpdateListener(animation -> {
-            float fraction = (float) animation.getAnimatedValue();
-            int segmentCount = path[0].length - 1;
-            int segment = Math.min(segmentCount - 1, (int) (fraction * segmentCount));
-            float local = fraction * segmentCount - segment;
-            float eased = local * local * (3f - 2f * local);
-            target.setTranslationX(lerp(path[0][segment], path[0][segment + 1], eased));
-            target.setTranslationY(lerp(path[1][segment], path[1][segment + 1], eased));
-        });
-        shake.addListener(new android.animation.AnimatorListenerAdapter() {
-            private boolean cancelled;
-
-            @Override
-            public void onAnimationCancel(android.animation.Animator animation) {
-                cancelled = true;
-            }
-
-            @Override
-            public void onAnimationRepeat(android.animation.Animator animation) {
-                fillRandomFloatingPath(path, random, xAmplitude, yAmplitude);
-            }
-
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                target.setTranslationX(0f);
-                target.setTranslationY(0f);
-                if (target.getTag() == animation) {
-                    target.setTag(null);
-                }
-                target.setLayerType(View.LAYER_TYPE_NONE, null);
-                if (!cancelled && target.isAttachedToWindow()) {
-                    target.postDelayed(() -> {
-                        if (activityResumed
-                                && target.isAttachedToWindow()
-                                && target.getTag() == null
-                                && isCourseApproachingStart(course)
-                                && !isShakeStopped(course)) {
-                            applyUpcomingCourseShake(target, course);
-                        }
-                    }, 1400L);
-                }
-            }
-        });
-        target.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        target.setTag(shake);
-        shake.start();
-    }
-
     private int upcomingShakeStartMinutes(Course course) {
         return Math.min(FLOATING_START_MINUTES, reminderLeadMinutes(course));
     }
-
-    private void fillRandomFloatingPath(float[][] path, java.util.Random random, float xAmplitude, float yAmplitude) {
-        path[0][0] = 0f;
-        path[1][0] = 0f;
-        for (int i = 1; i < path[0].length - 1; i++) {
-            float scale = 0.45f + random.nextFloat() * 0.55f;
-            path[0][i] = (random.nextFloat() * 2f - 1f) * xAmplitude * scale;
-            path[1][i] = (random.nextFloat() * 2f - 1f) * yAmplitude * scale;
-        }
-        path[0][path[0].length - 1] = 0f;
-        path[1][path[1].length - 1] = 0f;
-    }
-
-    private float lerp(float start, float end, float fraction) {
-        return start + (end - start) * fraction;
-    }
-
-    private void cancelCourseCardAnimations(View view) {
-        if (view == null) {
-            return;
-        }
-        Object tag = view.getTag();
-        if (tag instanceof android.animation.Animator) {
-            ((android.animation.Animator) tag).cancel();
-            view.setTag(null);
-            view.setTranslationX(0f);
-            view.setTranslationY(0f);
-            view.setLayerType(View.LAYER_TYPE_NONE, null);
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                cancelCourseCardAnimations(group.getChildAt(i));
-            }
-        }
-    }
-
-    private float courseProgress(Course course) {
-        int start = courseStartSeconds(course);
-        int end = courseEndSeconds(course);
-        int now = currentSeconds();
-        if (start < 0 || end <= start) {
-            return 0f;
-        }
-        if (now < start) {
-            return 0f;
-        }
-        if (now > end) {
-            return 1f;
-        }
-        return (now - start) / (float) (end - start);
-    }
-
-    private int currentSeconds() { return secondsOfDay(System.currentTimeMillis()); }
 
     private int secondsOfDay(long now) {
         Calendar calendar = Calendar.getInstance();
@@ -2889,8 +1484,8 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
-    private PastelCourseSheet newModalSheet() {
-        PastelCourseSheet sheet = new PastelCourseSheet(this, isDarkMode, pastelAccent(), modalCoordinator);
+    private CourseBottomSheet newModalSheet() {
+        CourseBottomSheet sheet = new CourseBottomSheet(this, isDarkMode, pastelAccent(), modalCoordinator);
         modalSheets.add(sheet);
         sheet.onDismissed = () -> modalSheets.remove(sheet);
         return sheet;
@@ -2939,10 +1534,14 @@ public class MainActivity extends AppCompatActivity {
     /** All first deliveries and restored flows use the same foreground/overlay gate. */
     private void drainDeferredModals() {
         if (restoringInteractions || activityRecreating || !activityResumed || !mayOpenModal()) return;
+        if (dataTransfer.open) {
+            showDataManagement();
+            return;
+        }
         if (settingsReturnPending && pendingSettingsRestore == null
                 && (calendarDraft == null || calendarDraft.finished)
                 && (importFlow == null || importFlow.stage() == ImportFlowState.Stage.DONE)) {
-            showSettingsDialogV2();
+            showSettingsDialog();
             return;
         }
         if (calendarDraft != null && !calendarDraft.finished) {
@@ -3015,49 +1614,54 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showOverlappingEvents(long[] ids) {
+    private void showOverlappingEvents(long[] ids, boolean deleting) {
         if (!mayOpenModal() || !displayMode.showsEvents() || ids == null) return;
         List<PersonalEvent> choices = new ArrayList<>();
         List<Long> handles=new ArrayList<>();
         java.util.Set<Long> seen = new java.util.HashSet<>();
         for (long id : ids) {
-            PersonalEvent event = shownEvent(id);
+            PersonalEvent event = deleting ? shownEvents.get(id) : shownEvent(id);
             if (event != null && event.showInTimetable && seen.add(id)) { choices.add(event); handles.add(id); }
         }
         if (choices.isEmpty()) return;
         ModalCoordinator.Token token = acquireModal("overlap_events");
         if (token == null) return;
         eventFromMine = false;
-        CharSequence[] labels = new CharSequence[choices.size()];
+        CharSequence[] labels = eventChoiceLabels(choices);
         long[] choiceIds = new long[choices.size()];
         for (int i = 0; i < choices.size(); i++) {
-            PersonalEvent event = choices.get(i);
             choiceIds[i] = handles.get(i);
-            labels[i] = event.title + "\n" + event.timeLabel()
-                    + (TextUtils.isEmpty(event.location) ? "" : " · " + event.location);
         }
         Runnable draftCleanup = beginSettingsDraft(() -> {
             Bundle state = new Bundle();
             state.putString("kind", "overlap_events");
             state.putLongArray("ids", choiceIds.clone());
+            state.putBoolean("deleting", deleting);
             return state;
         });
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.agenda_timeline_events_title)
+        AlertDialog dialog = SettingsDialogStyle.of(this).builder()
+                .setTitle(deleting ? R.string.sheet_pick_event_to_delete : R.string.agenda_timeline_events_title)
                 .setItems(labels, (d, which) -> {
                     draftCleanup.run();
-                    long id = choiceIds[which];
+                    PersonalEvent selected = choices.get(which);
                     modalCoordinator.switchAfterDismiss(token, () -> {
-                        PersonalEvent latest = shownEvent(id);
-                        if (latest != null) {
-                            eventFromMine = false;
-                            showPersonalEventDetail(latest);
+                        if (deleting) {
+                            confirmEventDeletion(selected.id, selected.sourceDate, false);
+                        } else {
+                            PersonalEvent latest = eventAt(selected.id, selected.sourceDate);
+                            if (latest != null) showPersonalEventDetail(latest);
                         }
                     });
                 })
                 .setNegativeButton(R.string.action_cancel, null).create();
+        if (!deleting) dialog.getListView().setOnItemLongClickListener((parent, view, position, id) -> {
+            PersonalEvent selected = choices.get(position);
+            if (modalCoordinator.switchAfterDismiss(token,
+                    () -> confirmEventDeletion(selected.id, selected.sourceDate, false))) dialog.dismiss();
+            return true;
+        });
         try {
-            showOwnedDialog(token, dialog, true, draftCleanup, null);
+            showOwnedSettingsDialog(token, dialog, draftCleanup, null);
         } catch (RuntimeException failure) {
             draftCleanup.run();
             throw failure;
@@ -3134,7 +1738,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPastelCourseDetail(Course course) {
         if (!mayOpenModal()) return;
-        PastelCourseSheet.Detail detail = new PastelCourseSheet.Detail();
+        CourseBottomSheet.Detail detail = new CourseBottomSheet.Detail();
         detail.name = course.name;
         detail.dayLabel = (course.actualDate==0?"":ScheduleDay.label(course.actualDate)+" · ")+dayNames[clamp(course.day, 0, 6)];
         detail.periodLabel = course.periodLabel();
@@ -3144,7 +1748,7 @@ public class MainActivity extends AppCompatActivity {
         detail.teacher = course.teacher;
         detail.color = course.color;
         final long id = course.id;
-        PastelCourseSheet sheet = newModalSheet();
+        CourseBottomSheet sheet = newModalSheet();
         activeCourseDetail = sheet;
         activeCourseDetailId = id; detailLessonDate=course.sourceDate;
         sheet.showDetail(detail, () -> {
@@ -3160,7 +1764,6 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** Pastel editor; validation and persistence match {@link #showCourseDialog(Course)}. */
     private void showPastelCourseEditor(Course editing, int day, int period) {
         if (!mayOpenModal()) return;
         int displayedWeek = AgendaDates.week(calendarStartMillis(), pastelDisplayedStart());
@@ -3205,7 +1808,7 @@ public class MainActivity extends AppCompatActivity {
         }
         final boolean isEditing = editing != null;
         final long id = isEditing ? editing.id : System.currentTimeMillis();
-        PastelCourseSheet.Draft draft = new PastelCourseSheet.Draft();
+        CourseBottomSheet.Draft draft = new CourseBottomSheet.Draft();
         if (isEditing) {
             draft.day = editing.day;
             draft.start = editing.period;
@@ -3221,14 +1824,14 @@ public class MainActivity extends AppCompatActivity {
             draft.end = period;
             draft.color = chooseCourseColorForDay(day, id);
         }
-        PastelCourseSheet sheet = newModalSheet();
+        CourseBottomSheet sheet = newModalSheet();
         activeCourseEditor = sheet;
         activeCourseId = isEditing ? id : 0;
         Bundle restored = pendingCourseRestore;
         pendingCourseRestore = null;
         sheet.courseConflicts=d->{
-            if(personalEvents.isEmpty() || cleanField(d.name).isEmpty() || !TimetableRules.parseWeeks(cleanField(d.weeks)).valid) return null;
-            Course c=editing==null?new Course():editing.copy(); c.day=d.day;c.period=d.start;c.endPeriod=d.end;c.weeks=cleanField(d.weeks);c.invalidWeeks=false;
+            if(personalEvents.isEmpty() || cleanField(d.name).isEmpty() || !TimetableRules.parseWeeks(d.weeks).valid) return null;
+            Course c=editing==null?new Course():editing.copy(); c.day=d.day;c.period=d.start;c.endPeriod=d.end;c.weeks=TimetableRules.normalizeWeeks(d.weeks);c.invalidWeeks=false;
             LessonSchedule term=lessons();
             return ScheduleConflicts.find(term.between(c,term.start,term.end),personalEvents,periodTimes,true);
         };
@@ -3243,7 +1846,7 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    private String savePastelDraft(Course editing, long id, PastelCourseSheet.Draft d) {
+    private String savePastelDraft(Course editing, long id, CourseBottomSheet.Draft d) {
         if (storageLocked) return getString(R.string.main_locked_cannot_save);
         String name = cleanField(d.name);
         if (name.isEmpty()) return getString(R.string.main_enter_course_name);
@@ -3254,7 +1857,8 @@ public class MainActivity extends AppCompatActivity {
         draft.period = clamp(d.start, 1, periodCount());
         draft.endPeriod = clamp(d.end, draft.period, periodCount());
         draft.name = name;
-        draft.weeks = cleanField(d.weeks);
+        draft.weeks = TimetableRules.normalizeWeeks(d.weeks);
+        if (draft.weeks.length() > MAX_FIELD_LENGTH) return getString(R.string.sheet_weeks_too_long, MAX_FIELD_LENGTH);
         TimetableRules.WeekParseResult weekResult = TimetableRules.parseWeeks(draft.weeks);
         if (!weekResult.valid) return weekResult.error;
         draft.invalidWeeks = false;
@@ -3302,319 +1906,6 @@ public class MainActivity extends AppCompatActivity {
         render();
         Toast.makeText(this, getString(R.string.main_course_deleted), Toast.LENGTH_SHORT).show();
         return true;
-    }
-
-    private void showCourseDialog(Course editing) {
-        ModalCoordinator.Token token = acquireModal("classic_course");
-        if (token == null) return;
-        final Bundle restored = pendingSettingsRestore != null
-                && "classic_course".equals(pendingSettingsRestore.getString("kind"))
-                ? pendingSettingsRestore : null;
-        if (restored != null) pendingSettingsRestore = null;
-        boolean isEditing = editing != null;
-        Course draft = isEditing ? editing.copy() : new Course();
-        if (!isEditing) {
-            draft.id = System.currentTimeMillis();
-            draft.day = selectedDay;
-            draft.period = BuildConfig.PASTEL_UI ? pendingAddPeriod : 1;
-            draft.endPeriod = draft.period;
-            draft.color = chooseCourseColorForDay(draft.day, draft.id);
-        }
-        if (restored != null) {
-            if (!isEditing) draft.id = restored.getLong("draft_id", draft.id);
-            draft.day = clamp(restored.getInt("day", draft.day), 0, dayNames.length - 1);
-            draft.period = clamp(restored.getInt("period", draft.period), 1, periodCount());
-            draft.endPeriod = clamp(restored.getInt("end_period", draft.endPeriod), draft.period, periodCount());
-            draft.name = restored.getString("name", draft.name);
-            draft.weeks = restored.getString("weeks", draft.weeks);
-            draft.room = restored.getString("room", draft.room);
-            draft.teacher = restored.getString("teacher", draft.teacher);
-            draft.color = restored.getInt("color", draft.color);
-        }
-
-        ScrollView formScroll = new ScrollView(this);
-        formScroll.setFillViewport(false);
-        formScroll.setClipToPadding(false);
-        formScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(4), dp(8), dp(4), dp(14));
-        formScroll.addView(form);
-
-        Spinner daySpinner = spinner(dayNames);
-        daySpinner.setSelection(draft.day);
-        form.addView(label(getString(R.string.main_label_day)));
-        form.addView(daySpinner, fieldParams());
-
-        String[] periods = new String[periodCount()];
-        for (int i = 0; i < periods.length; i++) {
-            periods[i] = getString(R.string.main_period_with_time, i + 1, periodTime(i + 1));
-        }
-        Spinner periodSpinner = spinner(periods);
-        periodSpinner.setSelection(Math.max(0, Math.min(periodCount() - 1, draft.period - 1)));
-        form.addView(label(getString(R.string.main_label_start_period)));
-        form.addView(periodSpinner, fieldParams());
-
-        Spinner endPeriodSpinner = spinner(periods);
-        endPeriodSpinner.setSelection(Math.max(0, Math.min(periodCount() - 1, draft.endPeriod - 1)));
-        form.addView(label(getString(R.string.main_label_end_period)));
-        form.addView(endPeriodSpinner, fieldParams());
-
-        EditText nameInput = input(getString(R.string.main_hint_course_name), draft.name);
-        form.addView(label(getString(R.string.main_label_course)));
-        form.addView(nameInput, fieldParams());
-
-        EditText weeksInput = input(getString(R.string.main_hint_weeks), draft.weeks);
-        form.addView(label(getString(R.string.main_label_weeks)));
-        form.addView(weeksInput, fieldParams());
-
-        Button temporaryWeeksButton = new Button(this);
-        temporaryWeeksButton.setText(getString(R.string.main_temporary_weeks_button));
-        temporaryWeeksButton.setAllCaps(false);
-        temporaryWeeksButton.setTextColor(accentColor());
-        temporaryWeeksButton.setTextSize(14);
-        temporaryWeeksButton.setTypeface(appTypeface(Typeface.BOLD));
-        temporaryWeeksButton.setBackground(elevatedCardBackground(cardColor(), dp(14)));
-        temporaryWeeksButton.setPadding(dp(12), 0, dp(12), 0);
-        temporaryWeeksButton.setOnClickListener(view -> showTemporaryWeeksDialog(weeksInput));
-        LinearLayout.LayoutParams temporaryWeeksParams = fieldParams();
-        temporaryWeeksParams.setMargins(0, 0, 0, dp(10));
-        form.addView(temporaryWeeksButton, temporaryWeeksParams);
-
-        EditText roomInput = input(getString(R.string.main_hint_room), draft.room);
-        form.addView(label(getString(R.string.main_label_room)));
-        form.addView(roomInput, fieldParams());
-
-        EditText teacherInput = input(getString(R.string.main_label_teacher), draft.teacher);
-        form.addView(label(getString(R.string.main_label_teacher)));
-        form.addView(teacherInput, fieldParams());
-
-        final int[] selectedColor = {safeColor(draft.color)};
-        final boolean[] colorManuallySelected = {restored != null && restored.getBoolean("manual_color", false)};
-        HorizontalScrollView colorScroll = new HorizontalScrollView(this);
-        colorScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout colorRow = new LinearLayout(this);
-        colorRow.setOrientation(LinearLayout.HORIZONTAL);
-        form.addView(label(getString(R.string.main_label_color)));
-        colorScroll.addView(colorRow);
-        form.addView(colorScroll, fieldParams());
-        renderColorChoices(colorRow, selectedColor, () -> colorManuallySelected[0] = true);
-
-        daySpinner.setOnItemSelectedListener(new SimpleSelectedListener(position -> {
-            draft.day = position;
-            if (!isEditing && !colorManuallySelected[0]) {
-                selectedColor[0] = chooseCourseColorForDay(draft.day, draft.id);
-                renderColorChoices(colorRow, selectedColor, () -> colorManuallySelected[0] = true);
-            }
-        }));
-        periodSpinner.setOnItemSelectedListener(new SimpleSelectedListener(position -> {
-            draft.period = position + 1;
-            if (draft.endPeriod < draft.period) {
-                draft.endPeriod = draft.period;
-                endPeriodSpinner.setSelection(draft.endPeriod - 1);
-            }
-        }));
-        endPeriodSpinner.setOnItemSelectedListener(new SimpleSelectedListener(position -> {
-            draft.endPeriod = position + 1;
-            if (draft.endPeriod < draft.period) {
-                draft.endPeriod = draft.period;
-                endPeriodSpinner.setSelection(draft.endPeriod - 1);
-            }
-        }));
-
-        String[] restoredInitialFields = restored == null ? null : restored.getStringArray("initial_fields");
-        final String[] initialFields = restoredInitialFields != null && restoredInitialFields.length == 4
-                ? restoredInitialFields : new String[] {
-                    nameInput.getText().toString(), weeksInput.getText().toString(),
-                    roomInput.getText().toString(), teacherInput.getText().toString()
-                };
-        final int initialDay = restored == null ? daySpinner.getSelectedItemPosition()
-                : restored.getInt("initial_day", daySpinner.getSelectedItemPosition());
-        final int initialPeriod = restored == null ? periodSpinner.getSelectedItemPosition()
-                : restored.getInt("initial_period", periodSpinner.getSelectedItemPosition());
-        final int initialEndPeriod = restored == null ? endPeriodSpinner.getSelectedItemPosition()
-                : restored.getInt("initial_end_period", endPeriodSpinner.getSelectedItemPosition());
-        final int initialColor = restored == null ? selectedColor[0] : restored.getInt("initial_color", selectedColor[0]);
-        MaterialAlertDialogBuilder editorStyle = new MaterialAlertDialogBuilder(this);
-        AlertDialog dialog = new DirtyConfirmDialog(editorStyle.getContext(), () ->
-                !initialFields[0].equals(nameInput.getText().toString())
-                        || !initialFields[1].equals(weeksInput.getText().toString())
-                        || !initialFields[2].equals(roomInput.getText().toString())
-                        || !initialFields[3].equals(teacherInput.getText().toString())
-                        || initialDay != daySpinner.getSelectedItemPosition()
-                        || initialPeriod != periodSpinner.getSelectedItemPosition()
-                        || initialEndPeriod != endPeriodSpinner.getSelectedItemPosition()
-                        || initialColor != selectedColor[0]);
-        dialog.setTitle(isEditing ? getString(R.string.main_edit_course) : getString(R.string.main_add_course));
-        dialog.setView(formScroll);
-        dialog.setCanceledOnTouchOutside(true);
-        dialog.setButton(AlertDialog.BUTTON_NEGATIVE, getString(R.string.action_cancel), (d, which) -> { });
-        dialog.setButton(AlertDialog.BUTTON_POSITIVE, getString(R.string.action_save), (d, which) -> { });
-
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(view -> dialog.cancel());
-            Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            save.setOnClickListener(view -> {
-                if (storageLocked) {
-                    Toast.makeText(this, getString(R.string.main_locked_cannot_save), Toast.LENGTH_LONG).show();
-                    return;
-                }
-                String name = cleanField(nameInput.getText().toString());
-                if (name.isEmpty()) {
-                    Toast.makeText(this, getString(R.string.main_course_name_required), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (!isEditing && courses.size() >= MAX_COURSES) {
-                    Toast.makeText(this, getString(R.string.main_course_limit), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                draft.name = name;
-                draft.weeks = cleanField(weeksInput.getText().toString());
-                TimetableRules.WeekParseResult weekResult = TimetableRules.parseWeeks(draft.weeks);
-                if (!weekResult.valid) {
-                    weeksInput.requestFocus();
-                    Toast.makeText(this, weekResult.error, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                draft.invalidWeeks = false;
-                draft.room = cleanField(roomInput.getText().toString());
-                draft.teacher = cleanField(teacherInput.getText().toString());
-                draft.color = selectedColor[0];
-                // 只有真正改动了时间（星期/节次/周次）才需要冲突检查；
-                // 仅修改地点、老师、名称、颜色时，即使同时段存在其他记录
-                // （如同一门课拆分成多条、或历史导入产生的重复数据），也不应阻止保存。
-                if (isScheduleChanged(draft, editing)) {
-                    Course conflict = findCourseConflict(draft);
-                    if (conflict != null) {
-                        Toast.makeText(this, courseConflictMessage(conflict), Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                }
-                List<Course> candidate = copyCourses();
-                upsertCourse(candidate, draft, colorManuallySelected[0]);
-                if (!saveCourses(candidate)) {
-                    return; // Keep the draft and dialog available for retry.
-                }
-                selectedDay = draft.day;
-                render();
-                dialog.dismiss();
-            });
-
-            if (isEditing) {
-                Button delete = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-                if (delete != null) {
-                    delete.setTextColor(dangerColor());
-                    delete.setOnClickListener(view -> {
-                        AlertDialog confirmation = new MaterialAlertDialogBuilder(this)
-                                .setTitle(getString(R.string.main_delete_course_title))
-                                .setMessage(getString(R.string.main_delete_course_message, editing.name))
-                                .setNegativeButton(getString(R.string.action_cancel), null)
-                                .setPositiveButton(getString(R.string.action_delete), null)
-                                .create();
-                        confirmation.setOnShowListener(shown -> {
-                            Button confirmDelete = confirmation.getButton(AlertDialog.BUTTON_POSITIVE);
-                            confirmDelete.setTextColor(dangerColor());
-                            confirmDelete.setOnClickListener(button -> {
-                                List<Course> candidate = copyCourses();
-                                for (int i = candidate.size() - 1; i >= 0; i--) {
-                                    if (candidate.get(i).id == editing.id) candidate.remove(i);
-                                }
-                                if (!saveCourses(candidate)) return;
-                                confirmation.dismiss();
-                                render();
-                                dialog.dismiss();
-                            });
-                        });
-                        confirmation.show();
-                        AppFonts.install(confirmation);
-                    });
-                }
-            }
-        });
-
-        if (isEditing) {
-            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.action_delete), (d, which) -> { });
-        }
-
-        Runnable draftCleanup = beginSettingsDraft(() -> {
-            Bundle state = new Bundle();
-            state.putString("kind", "classic_course");
-            state.putLong("id", isEditing ? editing.id : 0L);
-            state.putLong("draft_id", draft.id);
-            state.putString("name", nameInput.getText().toString());
-            state.putString("weeks", weeksInput.getText().toString());
-            state.putString("room", roomInput.getText().toString());
-            state.putString("teacher", teacherInput.getText().toString());
-            state.putInt("day", daySpinner.getSelectedItemPosition());
-            state.putInt("period", periodSpinner.getSelectedItemPosition() + 1);
-            state.putInt("end_period", endPeriodSpinner.getSelectedItemPosition() + 1);
-            state.putInt("color", selectedColor[0]);
-            state.putBoolean("manual_color", colorManuallySelected[0]);
-            state.putStringArray("initial_fields", initialFields.clone());
-            state.putInt("initial_day", initialDay);
-            state.putInt("initial_period", initialPeriod);
-            state.putInt("initial_end_period", initialEndPeriod);
-            state.putInt("initial_color", initialColor);
-            state.putInt("scroll", formScroll.getScrollY());
-            return state;
-        });
-        try {
-            showOwnedDialog(token, dialog, true, draftCleanup, null);
-        } catch (RuntimeException failure) {
-            draftCleanup.run();
-            throw failure;
-        }
-        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(editorStyle.getBackground());
-        if (restored != null) formScroll.post(() -> formScroll.scrollTo(0, Math.max(0, restored.getInt("scroll", 0))));
-    }
-
-    private void showTemporaryWeeksDialog(EditText weeksInput) {
-        int currentWeek = currentTeachingWeek();
-        int totalWeeks = calendarTotalWeeks();
-        if (currentWeek <= 0 || currentWeek > totalWeeks) {
-            Toast.makeText(this, getString(R.string.main_temp_weeks_outside), Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        EditText durationInput = new EditText(this);
-        durationInput.setSingleLine(true);
-        durationInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        durationInput.setText("1");
-        durationInput.setSelectAllOnFocus(true);
-        durationInput.setTextColor(primaryTextColor());
-        durationInput.setHintTextColor(secondaryTextColor());
-        durationInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)});
-        durationInput.setPadding(dp(14), dp(10), dp(14), dp(10));
-        durationInput.setBackground(elevatedCardBackground(cardColor(), dp(12)));
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.main_temp_weeks_title))
-                .setMessage(getString(R.string.main_temp_weeks_message, currentWeek))
-                .setView(durationInput)
-                .setNegativeButton(getString(R.string.action_cancel), null)
-                .setPositiveButton(getString(R.string.action_ok), null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            confirm.setOnClickListener(view -> {
-                int duration = parseInt(durationInput.getText().toString(), 0);
-                if (duration <= 0) {
-                    Toast.makeText(this, getString(R.string.main_weeks_positive), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                int endWeek = Math.min(totalWeeks, currentWeek + duration - 1);
-                String weeksText = currentWeek == endWeek ? currentWeek + "周" : currentWeek + "-" + endWeek + "周";
-                weeksInput.setText(weeksText);
-                weeksInput.setSelection(weeksInput.getText().length());
-                if (endWeek < currentWeek + duration - 1) {
-                    Toast.makeText(this, getString(R.string.main_weeks_truncated, weeksText), Toast.LENGTH_LONG).show();
-                }
-                dialog.dismiss();
-            });
-        });
-        dialog.show();
-        styleDialogWindow(dialog);
     }
 
     private boolean dismissSettingsOverlay() {
@@ -3694,7 +1985,7 @@ public class MainActivity extends AppCompatActivity {
         scroller.post(restore);
     }
 
-    private void showSettingsDialogV2() {
+    private void showSettingsDialog() {
         if (settingsOverlayVisible()) { settingsOverlay.requestFocus(); return; }
         if (!mayOpenModal() || activityRecreating) return;
         cancelPendingDaySwipe();
@@ -3759,8 +2050,8 @@ public class MainActivity extends AppCompatActivity {
                 settingsChildRow("display_mode", R.drawable.ic_calendar_outline,
                         getString(R.string.display_mode_title), displayModeLabel(displayMode), this::showDisplayModeDialog));
 
-        View importFile = settingsMenuRow(R.drawable.ic_file_text, getString(R.string.main_import_pdf), "",
-                colors.secondary, view -> { dismissSettingsOverlay(); openPdfPicker(); });
+        View importFile = settingsMenuRow(R.drawable.ic_file_text, getString(R.string.main_import_file), "",
+                colors.secondary, view -> { dismissSettingsOverlay(); openTimetableFilePicker(); });
         importFile.setTag("settings:row:import_file");
         View paste = settingsMenuRow(R.drawable.ic_file_text, getString(R.string.main_paste_import), "",
                 colors.secondary, view -> { dismissSettingsOverlay(); showPasteImport(); });
@@ -3803,16 +2094,14 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.settings_font_value, AppFonts.currentName(this), AppFonts.sizePercent(this)), this::showFontDialog));
         appearance.add(settingsChildRow("language", R.drawable.ic_file_text, getString(R.string.language_title),
                 AppLanguage.currentName(this), this::showLanguageDialog));
-        if (BuildConfig.PASTEL_UI) {
-            View teacher = settingsToggleRow(R.drawable.ic_file_text, getString(R.string.main_show_teacher), "",
-                    colors.secondary, getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(SHOW_TEACHER_KEY, false),
-                    (button, checked) -> {
-                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(SHOW_TEACHER_KEY, checked).apply();
-                        render();
-                    });
-            teacher.setTag("settings:row:teacher");
-            appearance.add(teacher);
-        }
+        View teacher = settingsToggleRow(R.drawable.ic_file_text, getString(R.string.main_show_teacher), "",
+                colors.secondary, getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(SHOW_TEACHER_KEY, false),
+                (button, checked) -> {
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(SHOW_TEACHER_KEY, checked).apply();
+                    render();
+                });
+        teacher.setTag("settings:row:teacher");
+        appearance.add(teacher);
         appearance.add(settingsChildRow("course_colors", R.drawable.ic_palette_outline,
                 getString(R.string.main_randomize_colors), "", this::confirmRandomizeCourseColors));
         addSettingsGroup(panel, "appearance", getString(R.string.main_section_appearance),
@@ -3822,7 +2111,9 @@ public class MainActivity extends AppCompatActivity {
                 colors.error, view -> openSettingsChild("delete", this::confirmDeleteCurrentConfiguration));
         delete.setTag("settings:row:delete");
         addSettingsGroup(panel, "data", getString(R.string.main_section_data),
-                getString(R.string.main_delete_config_summary), delete);
+                getString(R.string.main_delete_config_summary),
+                settingsChildRow("data_management", R.drawable.ic_file_text, getString(R.string.data_title),
+                        getString(R.string.data_subtitle), this::showDataManagement), delete);
 
         settingsPanel.addView(scroller, new LinearLayout.LayoutParams(-1, -2, 1f));
         overlay.addView(settingsPanel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
@@ -4456,42 +2747,6 @@ public class MainActivity extends AppCompatActivity {
         return semanticColors().error;
     }
 
-    private int dangerContainerColor() {
-        return semanticColors().errorContainer;
-    }
-
-    private int softTintColor(int color) {
-        return mixColor(color, cardColor(), isDarkMode ? 0.78f : 0.86f);
-    }
-
-    private int glassPanelTopColor() {
-        return isDarkMode ? Color.argb(242, 29, 33, 41) : Color.argb(226, 255, 255, 255);
-    }
-
-    private int glassPanelBottomColor() {
-        return isDarkMode ? Color.argb(246, 22, 25, 32) : Color.argb(206, 245, 250, 255);
-    }
-
-    private int glassRowColor() {
-        return isDarkMode ? Color.argb(18, 255, 255, 255) : Color.argb(126, 255, 255, 255);
-    }
-
-    private int glassControlColor() {
-        return isDarkMode ? Color.argb(26, 255, 255, 255) : Color.argb(146, 255, 255, 255);
-    }
-
-    private int glassBorderColor() {
-        return isDarkMode ? Color.argb(28, 255, 255, 255) : Color.argb(164, 255, 255, 255);
-    }
-
-    private int glassOuterEdgeColor() {
-        return isDarkMode ? Color.argb(38, 255, 255, 255) : Color.argb(190, 255, 255, 255);
-    }
-
-    private int glassIconTintColor(int color) {
-        return Color.argb(isDarkMode ? 42 : 50, Color.red(color), Color.green(color), Color.blue(color));
-    }
-
     private int withAlpha(int color, int alpha) {
         return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }
@@ -4525,73 +2780,6 @@ public class MainActivity extends AppCompatActivity {
             neutral.setTextColor(secondaryTextColor());
             neutral.setTypeface(appTypeface(Typeface.BOLD));
         }
-    }
-
-    private void showSettingsDialog() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(4), dp(8), dp(4), 0);
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.main_settings))
-                .setView(panel)
-                .setNegativeButton(getString(R.string.action_close), null)
-                .create();
-
-        if (BuildConfig.ENABLE_TEST_COURSE) {
-            Button testReminder = settingsActionButton(getString(R.string.main_test_reminder), accentColor());
-            testReminder.setOnClickListener(view -> {
-                dialog.dismiss();
-                sendDebugReminderTestNotification();
-            });
-            panel.addView(testReminder, fieldParams());
-        }
-
-        Button importPdf = settingsActionButton(getString(R.string.main_import_pdf), accentColor());
-        importPdf.setOnClickListener(view -> {
-            dialog.dismiss();
-            openPdfPicker();
-        });
-        panel.addView(importPdf, fieldParams());
-
-        Button pasteImport = settingsActionButton(getString(R.string.main_paste_import), accentColor());
-        pasteImport.setOnClickListener(view -> {
-            dialog.dismiss();
-            showPasteImport();
-        });
-        panel.addView(pasteImport, fieldParams());
-
-        Button periodSettings = settingsActionButton(getString(R.string.main_period_settings), accentColor());
-        periodSettings.setOnClickListener(view -> {
-            dialog.dismiss();
-            showPeriodSettingsDialog();
-        });
-        panel.addView(periodSettings, fieldParams());
-
-        Button calendar = settingsActionButton(getString(R.string.main_calendar_settings), accentColor());
-        calendar.setOnClickListener(view -> {
-            dialog.dismiss();
-            showCalendarImportDialog(false);
-        });
-        panel.addView(calendar, fieldParams());
-
-        View divider = new View(this);
-        divider.setBackgroundColor(borderColor());
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(1)
-        );
-        dividerParams.setMargins(0, dp(12), 0, dp(12));
-        panel.addView(divider, dividerParams);
-
-        Button deleteConfig = settingsActionButton(getString(R.string.main_delete_config), dangerColor());
-        deleteConfig.setOnClickListener(view -> {
-            dialog.dismiss();
-            confirmDeleteCurrentConfiguration();
-        });
-        panel.addView(deleteConfig, fieldParams());
-
-        dialog.show();
     }
 
     private void showPeriodSettingsDialog() {
@@ -5267,24 +3455,38 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private Button settingsActionButton(String text, int textColor) {
-        MaterialButton button = new MaterialButton(this);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setTextColor(textColor);
-        button.setTextSize(15);
-        button.setTypeface(appTypeface(Typeface.BOLD));
-        button.setGravity(Gravity.CENTER_VERTICAL);
-        button.setMinHeight(dp(50));
-        button.setInsetTop(0);
-        button.setInsetBottom(0);
-        button.setCornerRadius(dp(14));
-        button.setBackgroundColor(cardColor());
-        button.setStrokeColor(ColorStateList.valueOf(borderColor()));
-        button.setStrokeWidth(dp(1));
-        button.setRippleColor(ColorStateList.valueOf(withAlpha(accentColor(), isDarkMode ? 72 : 36)));
-        button.setPadding(dp(16), 0, dp(16), 0);
-        return button;
+    private void showDataManagement() {
+        if (pendingImportUri != null || (importFlow != null && importFlow.stage() != ImportFlowState.Stage.DONE)) {
+            Toast.makeText(this, R.string.data_import_busy, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ModalCoordinator.Token token = acquireModal("data_management");
+        if (token == null) return;
+        if (!dataTransfer.open) dataTransfer.selectedDate = pastelDisplayedStart();
+        dataTransfer.open = true;
+        DataManagementDialog child = new DataManagementDialog(this, dataTransfer, this::afterDataRestore);
+        dataDialog = child;
+        showOwnedSettingsDialog(token, child.build(), () -> {
+            child.dismiss(destroyingActivity);
+            if (dataDialog == child) dataDialog = null;
+        }, null);
+        child.setResumed(activityResumed);
+        child.start();
+    }
+
+    private void afterDataRestore() {
+        clearEventUndo();
+        pendingReminderPopups.clear();
+        viewingWeek = 0;
+        pastelBrowseDate = 0;
+        settingsReturnPending = false;
+        activityRecreating = true;
+        cancelLegacyAlarms();
+        // Alarm tokens are local to this install. Never import them from a different device.
+        ReminderScheduler.clear(this);
+        if (notificationsEnabled()) ReminderSourceRebuilder.rebuild(this);
+        Toast.makeText(this, R.string.data_restored, Toast.LENGTH_LONG).show();
+        recreate();
     }
 
     private void confirmDeleteCurrentConfiguration() {
@@ -5294,9 +3496,13 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(getString(R.string.main_delete_config))
                 .setMessage(getString(R.string.main_delete_config_message))
                 .setNegativeButton(getString(R.string.action_cancel), null)
-                .setPositiveButton(getString(R.string.action_delete), (d, which) -> deleteCurrentConfiguration())
+                .setPositiveButton(getString(R.string.action_clear_timetable), (d, which) -> deleteCurrentConfiguration())
                 .create();
         showOwnedSettingsDialog(token, dialog, null, null);
+        styleDeleteButton(dialog);
+    }
+
+    private void styleDeleteButton(AlertDialog dialog) {
         Button deletePositive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (deletePositive != null) {
             UiSemanticPalette colors = semanticColors();
@@ -5324,10 +3530,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.main_delete_config_failed), Toast.LENGTH_LONG).show();
             return;
         }
-        android.app.AlarmManager alarmManager = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
-        if (alarmManager != null) {
-            cancelScheduledClassReminders(alarmManager, legacyReminderCodes);
-        }
+        LegacyAlarms.cancel(this, legacyReminderCodes);
         // The differential update below removes only the deleted course reminders.
         courses.clear();
         storageLocked = false;
@@ -5348,7 +3551,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.main_locked_cannot_import), Toast.LENGTH_LONG).show();
             return;
         }
-        newModalSheet().showImportChooser(this::openPdfPicker, this::showPasteImport);
+        newModalSheet().showImportChooser(this::openTimetableFilePicker, this::showPasteImport);
     }
 
     /** Plain-text import for timetables whose PDF layout the parser cannot read. */
@@ -5358,7 +3561,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.main_locked_cannot_import), Toast.LENGTH_LONG).show();
             return;
         }
-        PastelCourseSheet sheet = newModalSheet();
+        CourseBottomSheet sheet = newModalSheet();
         activePasteImport = sheet;
         Bundle restored = pendingPasteRestore;
         pendingPasteRestore = null;
@@ -5373,7 +3576,7 @@ public class MainActivity extends AppCompatActivity {
                         return getResources().getQuantityString(R.plurals.main_paste_lines_need_fix,
                                 result.errors.size(), result.errors.size(), joinImportErrors(result.errors));
                     }
-                    cancelPdfImport(); // a prior PDF worker must not replace this accepted text
+                    cancelTimetableImport(); // a prior file worker must not replace this accepted text
                     // Accepted text is now a review, even while the sheet is finishing its close animation.
                     if (activePasteImport == sheet) activePasteImport = null;
                     importFlow = new ImportFlowState(result.courses, getString(R.string.main_pasted_text_source), null);
@@ -5393,20 +3596,16 @@ public class MainActivity extends AppCompatActivity {
         return builder.toString();
     }
 
-    private void openPdfPicker() {
+    private void openTimetableFilePicker() {
         if (storageLocked) {
             Toast.makeText(this, getString(R.string.main_locked_cannot_import), Toast.LENGTH_LONG).show();
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                "text/csv", "text/tab-separated-values", "text/plain", "application/csv",
-                "text/comma-separated-values", "application/vnd.ms-excel"});
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, REQUEST_IMPORT_PDF);
+        try {
+            startActivityForResult(TimetableDocument.picker(), REQUEST_IMPORT_FILE);
+        } catch (android.content.ActivityNotFoundException missing) {
+            Toast.makeText(this, R.string.data_picker_error, Toast.LENGTH_LONG).show();
+        }
     }
 
     private void maybePromptCalendarSetup() {
@@ -5483,68 +3682,74 @@ public class MainActivity extends AppCompatActivity {
         return true;
     }
 
-    private void importPdf(Uri uri) {
+    private void importTimetableFile(Uri uri) {
+        pendingImportUri = uri;
         if (storageLocked) {
+            cancelTimetableImport();
             Toast.makeText(this, getString(R.string.main_locked_cannot_import), Toast.LENGTH_LONG).show();
             return;
         }
-        Toast.makeText(this, getString(R.string.main_parsing_pdf), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(R.string.main_parsing_file), Toast.LENGTH_SHORT).show();
         // Parse the full supported range first; otherwise courses after the configured
         // last period disappear silently before the user can review the import.
         final int maxPeriods = MAX_PERIODS;
-        cancelPdfImport();
         importFlow = null;
-        pendingImportUri = uri;
-        final long token = pdfImportDelivery.begin();
+        final long token = fileImportDelivery.begin();
         Thread worker = new Thread(() -> {
             Runnable outcome;
             try {
-                byte[] fileBytes = readUriBytes(uri, MAX_PDF_BYTES);
-                String filename = importFilename(uri);
+                byte[] fileBytes = TimetableDocument.read(getContentResolver(), uri);
+                String filename = TimetableDocument.filename(getContentResolver(), uri);
                 TimetableFileParser.Result result = TimetableFileParser.parse(
                         fileBytes, filename, maxPeriods, MAX_STREAM_BYTES, MAX_COURSES);
                 outcome = () -> parsedAndShowCourses(result.courses, result.source, uri, result.issues);
             } catch (ImportException error) {
                 outcome = () -> Toast.makeText(this, getString(R.string.main_import_error, error.getMessage()), Toast.LENGTH_LONG).show();
             } catch (SecurityException error) {
-                outcome = () -> Toast.makeText(this, getString(R.string.main_pdf_permission_lost), Toast.LENGTH_LONG).show();
+                outcome = () -> Toast.makeText(this, getString(R.string.main_file_permission_lost), Toast.LENGTH_LONG).show();
+            } catch (TimetableDocument.TooLarge overLimit) {
+                outcome = () -> Toast.makeText(this, R.string.main_file_too_large, Toast.LENGTH_LONG).show();
             } catch (IOException unreadable) {
-                outcome = () -> Toast.makeText(this, R.string.main_pdf_unreadable, Toast.LENGTH_LONG).show();
+                outcome = () -> Toast.makeText(this, R.string.main_file_unreadable, Toast.LENGTH_LONG).show();
             } catch (Exception unsupported) {
-                outcome = () -> Toast.makeText(this, R.string.main_pdf_import_failed, Toast.LENGTH_LONG).show();
+                outcome = () -> Toast.makeText(this, R.string.main_file_import_failed, Toast.LENGTH_LONG).show();
             }
-            if (pdfImportDelivery.offer(token, outcome)) {
-                runOnUiThread(this::deliverPendingPdfResult);
+            if (fileImportDelivery.offer(token, outcome)) {
+                runOnUiThread(this::deliverPendingImportResult);
             }
-        }, "pdf-import");
-        pdfImportThread = worker;
+        }, "timetable-import");
+        fileImportThread = worker;
         worker.start();
     }
 
     /** Runs on the UI thread; shows the latest import result only while the activity is resumed. */
-    private void deliverPendingPdfResult() {
+    private void deliverPendingImportResult() {
         if (restoringInteractions) return;
-        Runnable result = pdfImportDelivery.take();
+        Runnable result = fileImportDelivery.take();
         if (result == null || isFinishing() || isDestroyed()) {
             return;
         }
-        pendingImportUri = null;
-        pdfImportThread = null;
+        releaseImportDocument();
+        fileImportThread = null;
         result.run();
     }
 
-    private void cancelPdfImport() {
-        pdfImportDelivery.cancel();
-        if (pdfImportThread != null) {
-            pdfImportThread.interrupt();
-            pdfImportThread = null;
+    private void cancelTimetableImport() {
+        fileImportDelivery.cancel();
+        if (fileImportThread != null) {
+            fileImportThread.interrupt();
+            fileImportThread = null;
         }
+        releaseImportDocument();
+    }
+
+    private void releaseImportDocument() {
+        if (importGrantHeld) TimetableDocument.release(getContentResolver(), pendingImportUri);
+        importGrantHeld = false;
         pendingImportUri = null;
     }
 
-
-
-    private void parsedAndShowCourses(List<PdfCourseParser.ParsedCourse> items, String source, Uri uri,
+    private void parsedAndShowCourses(List<ParsedCourse> items, String source, Uri uri,
                                       Map<PdfCourseParser.Issue, Integer> issues) {
         if (isFinishing() || isDestroyed()) return;
         importFlow = new ImportFlowState(items, source, uri == null ? null : uri.toString());
@@ -5553,7 +3758,7 @@ public class MainActivity extends AppCompatActivity {
         resumeImportFlow();
     }
 
-    private void parsedAndShowCourses(List<PdfCourseParser.ParsedCourse> items, String source, Uri uri) {
+    private void parsedAndShowCourses(List<ParsedCourse> items, String source, Uri uri) {
         parsedAndShowCourses(items, source, uri, Collections.emptyMap());
     }
 
@@ -5565,7 +3770,8 @@ public class MainActivity extends AppCompatActivity {
                 .getBoolean(CALENDAR_INITIALIZED_KEY, containsLegacyCalendar());
         int periods = periodCount();
         long baseId = System.currentTimeMillis();
-        ImportReview model = new ImportReview(flow, courses, calendarSet ? lessons() : null, periods,
+        ImportReview model = new ImportReview(flow, courses, calendarSet ? lessons() : null, periodTimes,
+                eventsLocked ? null : personalEvents,
                 MAX_COURSES, MAX_FIELD_LENGTH, staged -> importDefaults(staged, baseId));
         SettingsDialogStyle style = SettingsDialogStyle.of(this);
         if (model.displayRows.isEmpty()) {
@@ -5656,100 +3862,6 @@ public class MainActivity extends AppCompatActivity {
             flow.resultClosed(initialized);
             if (flow.stage() == ImportFlowState.Stage.DONE) importFlow = null;
         }, this::resumeImportFlow);
-    }
-
-    private String importFilename(Uri uri) {
-        try (android.database.Cursor cursor = getContentResolver().query(uri,
-                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int column = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
-                if (column >= 0) return cursor.getString(column);
-            }
-        } catch (RuntimeException ignored) {
-            // Providers need not expose a display name; content-signature detection still works.
-        }
-        return uri.getLastPathSegment();
-    }
-
-    private byte[] readUriBytes(Uri uri, int maxBytes) throws IOException, ImportException {
-        try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) {
-                throw new ImportException(getString(R.string.main_pdf_unreadable));
-            }
-            return readWithLimit(inputStream, maxBytes, getString(R.string.main_pdf_too_large));
-        }
-    }
-
-    private byte[] readWithLimit(InputStream inputStream, int maxBytes, String limitMessage) throws IOException, ImportException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = inputStream.read(buffer)) != -1) {
-            if (output.size() + read > maxBytes) {
-                throw new ImportException(limitMessage);
-            }
-            output.write(buffer, 0, read);
-        }
-        return output.toByteArray();
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    private void renderColorChoices(LinearLayout row, int[] selectedColor) {
-        renderColorChoices(row, selectedColor, null);
-    }
-
-    private void renderColorChoices(LinearLayout row, int[] selectedColor, Runnable onSelect) {
-        row.removeAllViews();
-        for (int colorIndex = 0; colorIndex < COURSE_COLORS.length; colorIndex++) {
-            int color = COURSE_COLORS[colorIndex];
-            TextView swatch = new TextView(this);
-            boolean selected = color == selectedColor[0];
-            swatch.setText(selected ? "\u2713" : "");
-            swatch.setTextColor(CoursePalette.readableInk(color));
-            swatch.setTextSize(18);
-            swatch.setTypeface(appTypeface(Typeface.BOLD));
-            swatch.setGravity(Gravity.CENTER);
-            swatch.setBackground(swatchStateListBackground(color, selected));
-            swatch.setContentDescription(courseColorNames[colorIndex] + (selected ? getString(R.string.main_selected_short_suffix) : ""));
-            swatch.setOnClickListener(view -> {
-                selectedColor[0] = color;
-                if (onSelect != null) {
-                    onSelect.run();
-                }
-                renderColorChoices(row, selectedColor, onSelect);
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(40), dp(40));
-            params.setMargins(0, 0, dp(7), 0);
-            row.addView(swatch, params);
-        }
     }
 
     private ImportPlanner.Preparer<Course> importDefaults(List<Course> saved, long baseId) {
@@ -5849,11 +3961,6 @@ public class MainActivity extends AppCompatActivity {
         CourseColorRules.applyColor(candidate, stored.name, stored.color);
     }
 
-    private Course findCourseConflict(Course draft) {
-        LessonSchedule term = lessons();
-        return term.editConflict(draft, term.inTerm(draft), courses);
-    }
-
     private boolean isScheduleChanged(Course draft, Course editing) {
         if (editing == null) {
             return true;
@@ -5883,26 +3990,6 @@ public class MainActivity extends AppCompatActivity {
             return new boolean[TimetableRules.MAX_WEEK + 1];
         }
         return result.explicit ? result.weeks : null;
-    }
-
-    private boolean courseOccursInTeachingWeek(Course course, int week) {
-        if (course.temporary) return true;
-        if (course.actualDate!=0) return week==AgendaDates.week(calendarStartMillis(),ScheduleDay.millis(course.actualDate));
-        if (week <= 0 || week > calendarTotalWeeks()) {
-            return false;
-        }
-        long courseDate = courseDateMillisForWeek(course.day, week);
-        if (courseDate < calendarStartMillis() || courseDate > calendarEndMillis()) {
-            return false;
-        }
-        if (course.invalidWeeks) {
-            return true;
-        }
-        TimetableRules.WeekParseResult result = TimetableRules.parseWeeks(course.weeks);
-        if (!result.valid) {
-            return false;
-        }
-        return !result.explicit || (week < result.weeks.length && result.weeks[week]);
     }
 
     private int currentTeachingWeek() {
@@ -5955,24 +4042,6 @@ public class MainActivity extends AppCompatActivity {
 
     private String formatDate(long millis) {
         return CalendarSetupDialog.formatDate(millis);
-    }
-
-    private long startOfDayMillis(long millis) {
-        Calendar calendar = Calendar.getInstance();
-        calendar.setTimeInMillis(millis);
-        calendar.set(Calendar.HOUR_OF_DAY, 0);
-        calendar.set(Calendar.MINUTE, 0);
-        calendar.set(Calendar.SECOND, 0);
-        calendar.set(Calendar.MILLISECOND, 0);
-        return calendar.getTimeInMillis();
-    }
-
-    private long courseDateMillisForWeek(int schoolDay, int teachingWeek) {
-        return TimetableRules.courseDateMillisForWeek(
-                calendarStartMillis(),
-                teachingWeek,
-                schoolDay
-        );
     }
 
     private long timeOnDateMillis(long dateMillis, int minutes) {
@@ -6052,14 +4121,6 @@ public class MainActivity extends AppCompatActivity {
         return leftName.compareTo(rightName);
     }
 
-    private String courseDetailText(Course course) {
-        String secondary = course.secondaryText();
-        if (secondary == null || secondary.isEmpty()) {
-            return periodRangeTime(course);
-        }
-        return periodRangeTime(course) + " · " + secondary;
-    }
-
     private String periodRangeTime(Course course) {
         if (course.customStartMinutes >= 0 && course.customEndMinutes >= 0) {
             return clockText(course.customStartMinutes) + "-" + clockText(course.customEndMinutes);
@@ -6085,21 +4146,6 @@ public class MainActivity extends AppCompatActivity {
     private int currentSchoolDay() {
         int dayOfWeek = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
         return dayOfWeek == Calendar.SUNDAY ? 6 : dayOfWeek - Calendar.MONDAY;
-    }
-
-    private String selectedDayDateLabel() {
-        Calendar calendar = Calendar.getInstance();
-        if (viewingWeek != 0) {
-            calendar.setTimeInMillis(courseDateMillisForWeek(selectedDay, clamp(viewingWeek, 1, calendarTotalWeeks())));
-        } else {
-            int currentWeek = currentTeachingWeek();
-            if (currentWeek >= 1 && currentWeek <= calendarTotalWeeks()) {
-                calendar.setTimeInMillis(courseDateMillisForWeek(selectedDay, currentWeek));
-            } else {
-                calendar.add(Calendar.DAY_OF_YEAR, selectedDay - currentSchoolDay());
-            }
-        }
-        return new SimpleDateFormat("MMMM d", Locale.ENGLISH).format(calendar.getTime());
     }
 
     private Spinner spinner(String[] values) {
@@ -6178,18 +4224,6 @@ public class MainActivity extends AppCompatActivity {
         return params;
     }
 
-    private android.graphics.drawable.Drawable interactiveSurfaceBackground(int color, int radius) {
-        return rippleBackground(color, withAlpha(accentColor(), isDarkMode ? 72 : 36), radius, borderColor());
-    }
-
-    private android.graphics.drawable.Drawable interactiveButtonBackground(int color, int radius) {
-        return rippleBackground(color, Color.argb(64, 255, 255, 255), radius, Color.TRANSPARENT);
-    }
-
-    private android.graphics.drawable.Drawable interactiveGlassSurfaceBackground(int color, int radius) {
-        return rippleBackground(color, withAlpha(accentColor(), isDarkMode ? 72 : 36), radius, glassBorderColor());
-    }
-
     private android.graphics.drawable.Drawable rippleBackground(int contentColor, int rippleColor, int radius, int strokeColor) {
         GradientDrawable content = roundedSurface(contentColor, radius, strokeColor);
         GradientDrawable mask = roundedSurface(Color.WHITE, radius, Color.TRANSPARENT);
@@ -6207,16 +4241,6 @@ public class MainActivity extends AppCompatActivity {
         if (strokeColor != Color.TRANSPARENT) {
             drawable.setStroke(dp(1), strokeColor);
         }
-        return drawable;
-    }
-
-    private GradientDrawable glassPanelBackground(int radius) {
-        GradientDrawable drawable = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{glassPanelTopColor(), glassPanelBottomColor()}
-        );
-        drawable.setCornerRadius(radius);
-        drawable.setStroke(dp(isDarkMode ? 1 : 2), glassOuterEdgeColor());
         return drawable;
     }
 
@@ -6242,35 +4266,6 @@ public class MainActivity extends AppCompatActivity {
         return states;
     }
 
-    private android.graphics.drawable.StateListDrawable interactiveTranslucentBackground(int color, int radius) {
-        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        int alpha = Color.alpha(color);
-        int pressed = Color.argb(Math.min(255, alpha + 32),
-                Math.round(Color.red(color) * 0.88f),
-                Math.round(Color.green(color) * 0.88f),
-                Math.round(Color.blue(color) * 0.88f));
-        states.addState(new int[]{android.R.attr.state_pressed}, buttonBackground(pressed, radius));
-        states.addState(new int[]{}, buttonBackground(color, radius));
-        return states;
-    }
-
-    private GradientDrawable cardBackground(int color, int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(radius);
-        drawable.setStroke(dp(1), borderColor());
-        return drawable;
-    }
-
-    private GradientDrawable completedCourseFilterBackground(int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(isDarkMode
-                ? Color.argb(102, 44, 48, 56)
-                : Color.argb(92, 156, 163, 174));
-        drawable.setCornerRadius(radius);
-        return drawable;
-    }
-
     private GradientDrawable elevatedCardBackground(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -6283,23 +4278,12 @@ public class MainActivity extends AppCompatActivity {
         return drawable;
     }
 
-    private GradientDrawable elevatedButtonBackground(int color, int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(radius);
-        return drawable;
-    }
-
     private int bgColor() {
         return isDarkMode ? DarkUiPalette.BACKGROUND : Color.rgb(245, 248, 252);
     }
 
     private int cardColor() {
         return isDarkMode ? DarkUiPalette.SURFACE : Color.rgb(255, 255, 255);
-    }
-
-    private int segmentedTrackColor() {
-        return isDarkMode ? DarkUiPalette.RAISED : Color.rgb(236, 242, 249);
     }
 
     private int pressedButtonColor(int color) {
@@ -6324,15 +4308,6 @@ public class MainActivity extends AppCompatActivity {
 
     private PastelAccent pastelAccent() {
         return PastelAccent.of(accentColor(), isDarkMode);
-    }
-
-    private int todayColor() {
-        float[] hsv = new float[3];
-        Color.colorToHSV(accentColor(), hsv);
-        hsv[0] = (hsv[0] + 42f) % 360f;
-        hsv[1] = Math.min(1f, hsv[1] + 0.05f);
-        hsv[2] = isDarkMode ? Math.min(1f, hsv[2] + 0.22f) : Math.max(0.14f, hsv[2] - 0.10f);
-        return Color.HSVToColor(hsv);
     }
 
     private int accentPresetIndex() {
@@ -6365,15 +4340,6 @@ public class MainActivity extends AppCompatActivity {
         }
         return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-    }
-
-    private int accentContainerColor() {
-        int accent = accentColor();
-        return Color.argb(isDarkMode ? 46 : 26, Color.red(accent), Color.green(accent), Color.blue(accent));
-    }
-
-    private int tonalContainerColor() {
-        return mixColor(accentColor(), cardColor(), 0.90f);
     }
 
     private void loadCourses() {
@@ -6417,35 +4383,16 @@ public class MainActivity extends AppCompatActivity {
 
     @SuppressLint("ApplySharedPref") // 依赖 commit 返回值判断课程数据写入成败，不能改 apply
     private boolean writeCourses(List<Course> snapshot) {
-        JSONArray array = new JSONArray();
+        JSONArray array;
         try {
-            for (Course course : snapshot) {
-                if (course.temporary) {
-                    continue;
-                }
-                JSONObject object = new JSONObject();
-                object.put("id", course.id);
-                object.put("day", course.day);
-                object.put("period", course.period);
-                object.put("endPeriod", course.endPeriod);
-                object.put("name", course.name);
-                object.put("weeks", course.weeks);
-                object.put("room", course.room);
-                object.put("teacher", course.teacher);
-                object.put("color", course.color);
-                StoredTimetableSnapshot.writeLessonChanges(object,course);
-                array.put(object);
-            }
+            array = TimetableRepository.courses(snapshot);
         } catch (Exception ignored) {
             Toast.makeText(this, getString(R.string.main_serialize_failed), Toast.LENGTH_SHORT).show();
             return false;
         }
         try {
-            String encrypted = secureStorage.encrypt(array.toString());
             boolean committed = SafePreferences.commit(getSharedPreferences(PREFS_NAME, MODE_PRIVATE),
-                    new PreferenceTransaction()
-                            .put(COURSES_KEY, encrypted)
-                            .remove(LEGACY_COURSES_KEY));
+                    TimetableRepository.stageCourses(new PreferenceTransaction(), array));
             if (!committed) {
                 Toast.makeText(this, getString(R.string.main_courses_write_failed), Toast.LENGTH_LONG).show();
             }
@@ -6484,17 +4431,7 @@ public class MainActivity extends AppCompatActivity {
 
     @SuppressLint("ApplySharedPref") // 依赖 commit 返回值判断日程写入成败，不能改 apply
     private boolean writePersonalEvents(List<PersonalEvent> snapshot) {
-        try {
-            JSONArray array = new JSONArray();
-            for (PersonalEvent e : snapshot) {
-                array.put(StoredTimetableSnapshot.writeEvent(e));
-            }
-            String encrypted = secureStorage.encrypt(array.toString());
-            return SafePreferences.commit(getSharedPreferences(PREFS_NAME, MODE_PRIVATE),
-                    new PreferenceTransaction().put(EVENTS_KEY, encrypted));
-        } catch (Exception error) {
-            return false;
-        }
+        return TimetableRepository.saveEvents(getSharedPreferences(PREFS_NAME, MODE_PRIVATE), snapshot);
     }
 
     /** Deletions and bulk replacements keep the current page and week. */
@@ -6510,6 +4447,7 @@ public class MainActivity extends AppCompatActivity {
         if (!ListTransaction.commit(personalEvents, next, this::writePersonalEvents)) {
             return getString(R.string.main_events_save_failed);
         }
+        clearEventUndo();
         scheduleClassReminderNotifications();
         if (candidate != null && pastelTimetable != null && displayMode.showsEvents() && !eventFromMine && candidate.showInTimetable) {
             refreshBrowseTimeZone();
@@ -6558,7 +4496,7 @@ public class MainActivity extends AppCompatActivity {
         for (int day = 0; day < 7; day++) {
             labels[day] = dates[day] > 0 ? format.format(new java.util.Date(dates[day])) : null;
         }
-        List<PastelTimetableView.EventEntry> visible = new ArrayList<>();
+        List<TimetableView.EventEntry> visible = new ArrayList<>();
         shownEvents.clear();
         if (displayMode.showsEvents()) {
             int[] days = new int[7];
@@ -6569,7 +4507,7 @@ public class MainActivity extends AppCompatActivity {
                     int date = ScheduleDay.of(e);
                     int day = java.util.Arrays.binarySearch(days, date);
                     if (day < 0) continue;
-                    PastelTimetableView.EventEntry entry = new PastelTimetableView.EventEntry();
+                    TimetableView.EventEntry entry = new TimetableView.EventEntry();
                     entry.id = eventHandle(e);
                     entry.day = day;
                     entry.startMinutes = e.startMinutes;
@@ -6597,7 +4535,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (eventFromMine && pastelTimetable != null) pastelTimetable.setMineSelected(true);
-        PastelCourseSheet sheet = newModalSheet();
+        CourseBottomSheet sheet = newModalSheet();
         activeEventDetail = sheet;
         activeEventDetailId = event.id; detailEventDate=event.sourceDate;
         Bundle restored = pendingDetailRestore;
@@ -6616,6 +4554,176 @@ public class MainActivity extends AppCompatActivity {
             }
             if (eventFromMine && !isChangingConfigurations() && !isFinishing() && !isDestroyed()) showMineSheet();
         }, restored);
+    }
+
+    private String eventIdentity(PersonalEvent item) {
+        String origin = item.sourceDate == 0 ? getString(R.string.repeat_once)
+                : getString(R.string.sheet_event_original_date, ScheduleDay.label(item.sourceDate));
+        return origin + " · " + PersonalEvent.remindLabel(item.remindMinutes)
+                + (TextUtils.isEmpty(item.note) ? "" : "\n" + item.note);
+    }
+
+    /** Keep the short label unless two choices would look identical. Never expose a database id. */
+    private String[] eventChoiceLabels(List<PersonalEvent> items) {
+        String[] labels = new String[items.size()];
+        java.util.Set<String> seen = new java.util.HashSet<>(), duplicates = new java.util.HashSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            PersonalEvent e = items.get(i);
+            labels[i] = e.title + "\n" + e.timeLabel() + (TextUtils.isEmpty(e.location) ? "" : " · " + e.location);
+            if (!seen.add(labels[i])) duplicates.add(labels[i]);
+        }
+        Map<String, Integer> first = new HashMap<>();
+        for (int i = 0; i < items.size(); i++) {
+            if (!duplicates.contains(labels[i])) continue;
+            String full = labels[i] + "\n" + eventIdentity(items.get(i));
+            Integer previous = first.get(full);
+            if (previous == null) {
+                first.put(full, i);
+                labels[i] = full;
+            } else {
+                labels[previous] = full + " · #" + (previous + 1);
+                labels[i] = full + " · #" + (i + 1);
+            }
+        }
+        return labels;
+    }
+
+    private String deletionDetails(PersonalEvent item) {
+        String location = TextUtils.isEmpty(item.location) ? "" : " · " + item.location;
+        boolean moved = item.sourceDate != 0 && item.sourceDate != ScheduleDay.of(item);
+        if (!moved && item.remindMinutes == PersonalEvent.NO_REMINDER && TextUtils.isEmpty(item.note)) return location;
+        return location + "\n" + eventIdentity(item);
+    }
+
+    /** The dialog always targets the pressed occurrence, even if the next Mine row changes while open. */
+    private void confirmEventDeletion(long id, int source, boolean entire) {
+        if (!mayOpenModal() || !displayMode.showsEvents()) return;
+        if (eventsLocked) {
+            Toast.makeText(this, R.string.main_events_locked_edit, Toast.LENGTH_LONG).show();
+            return;
+        }
+        PersonalEvent series = findPersonalEvent(id);
+        PersonalEvent item = source == 0 || series == null ? series : EventSeries.occurrence(series, source);
+        if (item == null || item.sourceDate != source) {
+            Toast.makeText(this, R.string.scope_removed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ModalCoordinator.Token token = acquireModal("delete_event");
+        if (token == null) return;
+        MaterialAlertDialogBuilder builder = SettingsDialogStyle.of(this).builder()
+                .setTitle(R.string.sheet_delete_event_title)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, null);
+        boolean[] all = {source != 0 && entire};
+        if (source != 0) {
+            String when = ScheduleDay.label(ScheduleDay.of(item)) + "  " + item.timeLabel();
+            String[] choices = {
+                    getString(R.string.scope_once, when) + "\n" + item.title + deletionDetails(item),
+                    getString(R.string.scope_event) + "\n" + getString(R.string.sheet_delete_series_message, series.title)
+            };
+            builder.setSingleChoiceItems(choices, all[0] ? 1 : 0, (d, which) -> all[0] = which == 1);
+        } else if (series.repeat != EventSeries.ONCE) {
+            // A fully canceled series in Mine has no occurrence to delete separately.
+            builder.setMessage(getString(R.string.sheet_delete_series_message, series.title));
+        } else {
+            builder.setMessage(ScheduleDay.label(ScheduleDay.of(item)) + "  " + item.timeLabel() + deletionDetails(item) + "\n"
+                    + getString(R.string.sheet_delete_event_message, item.title));
+        }
+        AlertDialog dialog = builder.create();
+        Runnable cleanup = beginSettingsDraft(() -> {
+            Bundle state = new Bundle();
+            state.putString("kind", "delete_event");
+            state.putLong("id", id);
+            state.putInt("source", source);
+            state.putBoolean("entire", all[0]);
+            return state;
+        });
+        showOwnedSettingsDialog(token, dialog, cleanup, null);
+        styleDeleteButton(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!dialog.isShowing() || !modalCoordinator.owns(token)) return;
+            if (deletePersonalEvent(all[0] ? series : item)) {
+                cleanup.run();
+                dialog.dismiss();
+            }
+        });
+    }
+
+    private boolean deletePersonalEvent(PersonalEvent target) {
+        PersonalEvent series = findPersonalEvent(target.id);
+        int index = personalEvents.indexOf(series);
+        List<PersonalEvent> next = EventSeries.afterDeletion(personalEvents, target);
+        String error = next == null ? getString(R.string.main_event_deleted_already) : savePersonalEvents(next);
+        if (error != null) {
+            Toast.makeText(this, error, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        int duration = 5000;
+        android.view.accessibility.AccessibilityManager accessibility =
+                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        if (accessibility != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            duration = accessibility.getRecommendedTimeoutMillis(duration,
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT
+                            | android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS);
+        } else if (accessibility != null && accessibility.isTouchExplorationEnabled()) {
+            duration = 15000;
+        }
+        undoState.pending = new EventUndo(series, index, target, eventRevision(), SystemClock.elapsedRealtime() + duration);
+        showEventUndo();
+        return true;
+    }
+
+    private String eventRevision() {
+        try { return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(EVENTS_KEY, null); }
+        catch (ClassCastException unreadable) { return null; }
+    }
+
+    private void dismissUndoBar() {
+        Snackbar bar = undoBar;
+        undoBar = null;
+        if (bar != null) bar.dismiss();
+        uiHandler.removeCallbacks(expireUndo);
+    }
+
+    private void clearEventUndo() {
+        undoState.pending = null;
+        dismissUndoBar();
+    }
+
+    private void showEventUndo() {
+        EventUndo undo = undoState.pending;
+        if (undo == null || destroyingActivity || !activityResumed) return;
+        long remaining = undo.deadline - SystemClock.elapsedRealtime();
+        if (remaining <= 0 || eventsLocked) { clearEventUndo(); return; }
+        if (undoBar != null) return;
+        Snackbar bar = Snackbar.make(findViewById(android.R.id.content),
+                getString(R.string.main_event_deleted) + " · " + undo.title, Snackbar.LENGTH_INDEFINITE);
+        if (pastelTimetable != null) {
+            bar.setAnchorView(pastelTimetable.navigationBar());
+            bar.setAnchorViewLayoutListenerEnabled(true);
+        }
+        bar.setAction(R.string.sheet_undo, v -> {
+            if (destroyingActivity || !activityResumed || undoBar != bar || undoState.pending != undo) return;
+            List<PersonalEvent> restored = undo.restore(personalEvents, eventRevision(), SystemClock.elapsedRealtime());
+            if (restored == null) {
+                clearEventUndo();
+                Toast.makeText(this, R.string.sheet_undo_unavailable, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String error = savePersonalEvents(restored);
+            Toast.makeText(this, error == null ? getString(R.string.sheet_event_restored) : error, Toast.LENGTH_SHORT).show();
+        });
+        bar.addCallback(new Snackbar.Callback() {
+            @Override public void onDismissed(Snackbar dismissed, int reason) {
+                if (undoBar != dismissed) return;
+                undoBar = null;
+                if (reason == DISMISS_EVENT_ACTION) showEventUndo(); // Failed write: retry within the same deadline.
+                else clearEventUndo();
+            }
+        });
+        undoBar = bar;
+        uiHandler.postDelayed(expireUndo, remaining);
+        bar.show();
     }
 
     private void showPersonalEventEditor(PersonalEvent editing) {
@@ -6664,7 +4772,7 @@ public class MainActivity extends AppCompatActivity {
                 draft.day = selected.get(Calendar.DAY_OF_MONTH);
             }
         }
-        PastelCourseSheet sheet = newModalSheet();
+        CourseBottomSheet sheet = newModalSheet();
         activeEventEditor = sheet;
         activeEventId = editing == null ? 0 : editing.id; editEventDate=draft.sourceDate;
         Bundle restored = pendingEventRestore;
@@ -6710,17 +4818,7 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, editing == null ? getString(R.string.main_event_added) : getString(R.string.main_event_saved), Toast.LENGTH_SHORT).show();
             }
             return error;
-        }, editing == null ? null : () -> {
-            List<PersonalEvent> next = new ArrayList<>(personalEvents);
-            for(int i=0;i<next.size();i++) if(next.get(i).id==editing.id) {
-                if(editing.sourceDate==0) next.remove(i);
-                else { PersonalEvent series=next.get(i).copy(); series.changes.put(editing.sourceDate,null); next.set(i,series); }
-                break;
-            }
-            String error = savePersonalEvents(next);
-            Toast.makeText(this, error == null ? getString(R.string.main_event_deleted) : error, Toast.LENGTH_SHORT).show();
-            return error == null;
-        }, restored, () -> {
+        }, editing == null ? null : () -> deletePersonalEvent(editing), restored, () -> {
             if (activeEventEditor == sheet) {
                 activeEventEditor = null;
                 activeEventId = 0;
@@ -6781,320 +4879,9 @@ public class MainActivity extends AppCompatActivity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private boolean animationsEnabled() {
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            return android.animation.ValueAnimator.areAnimatorsEnabled();
-        }
-        try {
-            return android.provider.Settings.Global.getFloat(
-                    getContentResolver(),
-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                    1f
-            ) > 0f;
-        } catch (Exception ignored) {
-            return true;
-        }
-    }
-
-    private boolean isCompactWidth() {
-        return getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density < 430f;
-    }
-
-    private int contentSideMarginDp() {
-        return isCompactWidth() ? 12 : CONTENT_SIDE_MARGIN_DP;
-    }
-
     private Typeface appTypeface(int style) {
         // System preset: the platform font stack, so the UI follows the system font setting.
         return AppFonts.typeface(this, style);
-    }
-
-    private interface PositionCallback {
-        void onSelected(int position);
-    }
-
-    private static class SimpleSelectedListener implements AdapterView.OnItemSelectedListener {
-        private final PositionCallback callback;
-
-        SimpleSelectedListener(PositionCallback callback) {
-            this.callback = callback;
-        }
-
-        @Override
-        public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-            callback.onSelected(position);
-        }
-
-        @Override
-        public void onNothingSelected(AdapterView<?> parent) {
-        }
-    }
-
-    private class CountdownRow extends LinearLayout {
-        private final Course course;
-        private final boolean compact;
-        private final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                refresh();
-            }
-        };
-        private TextView plainView;
-        private TextView prefixView;
-        private TextView suffixView;
-        private FrameLayout numberSlot;
-        private String lastPhase = "";
-        private String lastSecondsText;
-
-        CountdownRow(Course course, boolean compact) {
-            super(MainActivity.this);
-            this.course = course;
-            this.compact = compact;
-            setOrientation(LinearLayout.HORIZONTAL);
-            setGravity(Gravity.CENTER_VERTICAL);
-            setBaselineAligned(false);
-            setClipChildren(true);
-            setClipToPadding(true);
-            refresh();
-        }
-
-        @Override
-        protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            refresh();
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            removeCallbacks(tick);
-            cancelChildViewAnimations(this);
-            super.onDetachedFromWindow();
-        }
-
-        private void cancelChildViewAnimations(View view) {
-            view.animate().cancel();
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    cancelChildViewAnimations(group.getChildAt(i));
-                }
-            }
-        }
-
-        private void refresh() {
-            CountdownState state = remainingCountdownState(course);
-            if (state.showSeconds) {
-                showSecondsState(state);
-            } else {
-                showPlainState(state.text);
-            }
-            scheduleNextTick(state.showSeconds);
-        }
-
-        private void scheduleNextTick(boolean enabled) {
-            removeCallbacks(tick);
-            if (!enabled || !activityResumed || !isAttachedToWindow()) {
-                return;
-            }
-            long delay = COUNTDOWN_REFRESH_MS - (System.currentTimeMillis() % COUNTDOWN_REFRESH_MS) + 36L;
-            postDelayed(tick, delay);
-        }
-
-        private void pauseTicks() {
-            removeCallbacks(tick);
-            cancelChildViewAnimations(this);
-        }
-
-        private void showPlainState(String text) {
-            lastSecondsText = null;
-            if (plainView == null || getChildCount() != 1) {
-                removeAllViews();
-                prefixView = null;
-                suffixView = null;
-                numberSlot = null;
-                plainView = createCountdownTextView(compact);
-                addView(plainView, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                ));
-            }
-            plainView.setText(text);
-        }
-
-        private void showSecondsState(CountdownState state) {
-            if (numberSlot == null || plainView != null || !TextUtils.equals(lastPhase, state.phase)) {
-                rebuildSecondsLayout();
-                lastPhase = state.phase;
-            }
-            prefixView.setText(state.prefix);
-            suffixView.setText(state.suffix);
-
-            String previous = lastSecondsText;
-            String key = countdownKey(course, state.phase);
-            CountdownSnapshot snapshot = previous == null ? recentCountdownSnapshot(key) : null;
-            if (snapshot != null) {
-                previous = snapshot.secondsText;
-            }
-            boolean animate = animationsEnabled()
-                    && previous != null
-                    && !TextUtils.equals(previous, state.secondsText);
-            setNumberText(previous, state.secondsText, animate);
-            lastSecondsText = state.secondsText;
-            rememberCountdownSnapshot(key, state.secondsText);
-        }
-
-        private void rebuildSecondsLayout() {
-            removeAllViews();
-            plainView = null;
-            prefixView = createCountdownTextView(compact);
-            suffixView = createCountdownTextView(compact);
-            numberSlot = new FrameLayout(MainActivity.this);
-            numberSlot.setClipChildren(true);
-            numberSlot.setClipToPadding(true);
-
-            addView(prefixView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-            addView(numberSlot, new LinearLayout.LayoutParams(
-                    dp(compact ? 21 : 23),
-                    dp(compact ? 20 : 22)
-            ));
-            addView(suffixView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-        }
-
-        private void setNumberText(String previous, String current, boolean animate) {
-            numberSlot.removeAllViews();
-            LinearLayout digits = new LinearLayout(MainActivity.this);
-            digits.setOrientation(LinearLayout.HORIZONTAL);
-            digits.setGravity(Gravity.CENTER);
-            digits.setClipChildren(true);
-            digits.setClipToPadding(true);
-            numberSlot.addView(digits, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER
-            ));
-
-            for (int i = 0; i < current.length(); i++) {
-                FrameLayout digitSlot = new FrameLayout(MainActivity.this);
-                digitSlot.setClipChildren(true);
-                digitSlot.setClipToPadding(true);
-                digits.addView(digitSlot, new LinearLayout.LayoutParams(
-                        dp(compact ? 9 : 10),
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                ));
-
-                String previousDigit = previous != null && previous.length() == current.length()
-                        ? String.valueOf(previous.charAt(i))
-                        : null;
-                String currentDigit = String.valueOf(current.charAt(i));
-                boolean digitChanged = animate
-                        && previousDigit != null
-                        && !TextUtils.equals(previousDigit, currentDigit);
-                setDigitText(digitSlot, previousDigit, currentDigit, digitChanged);
-            }
-        }
-
-        private void setDigitText(FrameLayout digitSlot, String previous, String current, boolean animate) {
-            TextView currentView = createCountdownNumberView();
-            currentView.setText(current);
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER
-            );
-
-            if (!animate || previous == null) {
-                digitSlot.addView(currentView, params);
-                return;
-            }
-
-            TextView previousView = createCountdownNumberView();
-            previousView.setText(previous);
-            digitSlot.addView(previousView, params);
-
-            currentView.setTranslationY(dp(compact ? 15 : 17));
-            currentView.setAlpha(0.55f);
-            currentView.setScaleY(0.96f);
-            digitSlot.addView(currentView, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER
-            ));
-
-            previousView.animate()
-                    .translationY(-dp(compact ? 13 : 15))
-                    .alpha(0f)
-                    .scaleY(0.96f)
-                    .setDuration(COUNTDOWN_ANIMATION_MS - 40L)
-                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.2f))
-                    .withEndAction(() -> digitSlot.removeView(previousView))
-                    .start();
-            currentView.animate()
-                    .translationY(0f)
-                    .alpha(1f)
-                    .scaleY(1f)
-                    .setDuration(COUNTDOWN_ANIMATION_MS)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f))
-                    .start();
-        }
-
-        private TextView createCountdownNumberView() {
-            TextView text = createCountdownTextView(compact);
-            text.setGravity(Gravity.CENTER);
-            text.setIncludeFontPadding(false);
-            return text;
-        }
-    }
-
-    private static class CountdownState {
-        final boolean showSeconds;
-        final String text;
-        final String prefix;
-        final String secondsText;
-        final String suffix;
-        final String phase;
-        final int remainingSeconds;
-
-        private CountdownState(
-                boolean showSeconds,
-                String text,
-                String prefix,
-                String secondsText,
-                String suffix,
-                String phase,
-                int remainingSeconds
-        ) {
-            this.showSeconds = showSeconds;
-            this.text = text;
-            this.prefix = prefix;
-            this.secondsText = secondsText;
-            this.suffix = suffix;
-            this.phase = phase;
-            this.remainingSeconds = remainingSeconds;
-        }
-
-        static CountdownState plain(String text) {
-            return new CountdownState(false, text, "", "", "", "", -1);
-        }
-
-        static CountdownState seconds(String prefix, String secondsText, String suffix, String phase, int remainingSeconds) {
-            return new CountdownState(true, "", prefix, secondsText, suffix, phase, remainingSeconds);
-        }
-    }
-
-    private static class CountdownSnapshot {
-        final String secondsText;
-        final long updatedAtMillis;
-
-        CountdownSnapshot(String secondsText, long updatedAtMillis) {
-            this.secondsText = secondsText;
-            this.updatedAtMillis = updatedAtMillis;
-        }
     }
 
     private static class SummaryCourse {
@@ -7108,47 +4895,4 @@ public class MainActivity extends AppCompatActivity {
             this.startAtMillis = startAtMillis;
         }
     }
-
-    private final class CourseProgressView extends View {
-        private final Course course;
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-
-        CourseProgressView(Course course) {
-            super(MainActivity.this);
-            this.course = course;
-            paint.setColor(Color.argb(72, 255, 255, 255));
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            super.onDraw(canvas);
-            float progress = Math.max(0f, Math.min(1f, courseProgress(course)));
-            if (progress > 0f) {
-                canvas.drawRect(0f, 0f, getWidth() * progress, getHeight(), paint);
-            }
-        }
-    }
-
-    private static class BoundedMaterialCardView extends MaterialCardView {
-        private int maxHeightPx;
-
-        BoundedMaterialCardView(android.content.Context context) {
-            super(context);
-        }
-
-        void setMaxHeightPx(int maxHeightPx) {
-            this.maxHeightPx = maxHeightPx;
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            if (maxHeightPx > 0 && getMeasuredHeight() > maxHeightPx) {
-                int cappedHeightSpec = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.EXACTLY);
-                super.onMeasure(widthMeasureSpec, cappedHeightSpec);
-            }
-        }
-    }
-
 }
-

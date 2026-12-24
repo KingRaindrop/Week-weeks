@@ -28,7 +28,7 @@ final class ImportReviewList extends ListView {
     private final SettingsDialogStyle style;
     private final String[] days;
     private final int periods;
-    private final TextView totals, warnings, distribution;
+    private final TextView totals, checks, warnings, distribution;
     private final Button details;
     private final Rows rows = new Rows();
     private final Rect frame = new Rect();
@@ -55,6 +55,10 @@ final class ImportReviewList extends ListView {
         totals.setTypeface(AppFonts.typeface(context, Typeface.BOLD));
         totals.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         header.addView(totals);
+        checks = style.caption("");
+        checks.setTag("import:checks");
+        checks.setPadding(0, dp(4), 0, 0);
+        header.addView(checks);
         warnings = style.caption("");
         warnings.setTag("import:warnings");
         warnings.setTextColor(style.colors.error);
@@ -96,6 +100,11 @@ final class ImportReviewList extends ListView {
     static String issues(Context context, ImportFlowState flow) {
         if (flow.issues.isEmpty()) return "";
         StringBuilder detail = new StringBuilder(context.getString(R.string.import_review_rejected, flow.rejected()));
+        appendIssues(detail, context, flow);
+        return detail.toString();
+    }
+
+    private static void appendIssues(StringBuilder detail, Context context, ImportFlowState flow) {
         for (Map.Entry<PdfCourseParser.Issue, Integer> entry : flow.issues.entrySet()) {
             int label;
             switch (entry.getKey()) {
@@ -108,7 +117,13 @@ final class ImportReviewList extends ListView {
             }
             detail.append("\n• ").append(context.getString(label, entry.getValue()));
         }
-        return detail.toString();
+    }
+
+    private String eventSummary() {
+        if (!model.canCheckEvents()) return text(R.string.import_events_unreadable);
+        if (model.pendingEventChecks == 0) return text(R.string.import_event_count, model.eventConflicts);
+        if (model.checkedEventCourses == 0) return text(R.string.import_events_pending_periods);
+        return text(R.string.import_events_partial, model.eventConflicts, model.pendingEventChecks);
     }
 
     private void updateSummary() {
@@ -117,16 +132,21 @@ final class ImportReviewList extends ListView {
         if (model.allDuplicates()) title = text(R.string.import_review_current) + "\n" + title;
         if (flow.omitted > 0) title += "\n" + text(R.string.import_review_omitted, flow.omitted);
         totals.setText(title);
-        StringBuilder notice = new StringBuilder(issues(getContext(), flow));
+        if (model.hasCalendar()) {
+            String pairs = getResources().getQuantityString(R.plurals.import_overlap_count,
+                    model.conflicts, model.conflicts);
+            checks.setText(text(R.string.import_checks, pairs, eventSummary(), model.outsideTerm, flow.rejected()));
+        } else {
+            checks.setText(text(R.string.import_checks_no_calendar, model.conflicts, flow.rejected(),
+                    text(R.string.import_overlap_pending_calendar)));
+        }
+        StringBuilder notice = new StringBuilder();
+        appendIssues(notice, getContext(), flow);
         if (model.limited > 0) notice.append('\n').append(text(R.string.import_review_limit, model.limited));
         if (model.needsPeriods()) notice.append('\n').append(text(R.string.main_need_more_periods_message,
                 flow.sourceLabel, model.plan.decisions.size(), model.requiredPeriods, periods));
-        if (model.conflicts > 0) {
-            notice.append('\n').append(getResources().getQuantityString(R.plurals.import_overlap_count,
-                    model.conflicts, model.conflicts));
-            if (!model.hasCalendar()) notice.append('\n').append(text(R.string.import_overlap_pending_calendar));
-            notice.append('\n').append(text(R.string.import_overlap_explanation));
-        }
+        if (model.conflicts > 0) notice.append('\n').append(text(R.string.import_overlap_explanation));
+        if (model.eventConflicts > 0) notice.append('\n').append(text(R.string.import_events_kept));
         warnings.setVisibility(notice.length() == 0 ? GONE : VISIBLE);
         warnings.setText(notice.toString().trim());
         updateDetails();
@@ -207,7 +227,7 @@ final class ImportReviewList extends ListView {
 
         void bind(ImportReview.Row row) {
             index = row.index;
-            PdfCourseParser.ParsedCourse item = row.source;
+            ParsedCourse item = row.source;
             ImportPlanner.Decision d = row.decision;
             check.setTag("import:check:" + index);
             check.setContentDescription(text(R.string.import_review_toggle, item.name));
@@ -220,7 +240,7 @@ final class ImportReviewList extends ListView {
             course.setTag("import:row:" + index);
             String room = d == null ? item.room : d.room, teacher = d == null ? item.teacher : d.teacher;
             String label = text(R.string.main_preview_item, index + 1, item.name, days[item.day], item.period,
-                    item.endPeriod, row.missingWeeks ? text(R.string.sheet_every_week) : item.weeks);
+                    item.endPeriod, row.missingWeeks ? text(R.string.sheet_every_week) : TimetableRules.displayWeeks(item.weeks));
             if (!TextUtils.isEmpty(room) || update) label += text(R.string.import_preview_room,
                     field(update ? d.beforeRoom : null, room, update)) + "\n";
             if (!TextUtils.isEmpty(teacher) || update) label += text(R.string.import_preview_teacher,
@@ -239,6 +259,15 @@ final class ImportReviewList extends ListView {
                         Math.max(item.period, other.period), Math.min(item.endPeriod, other.endPeriod)));
                 if (row.conflicts > 1) message.append('\n').append(getResources().getQuantityString(
                         R.plurals.import_overlap_more, row.conflicts - 1, row.conflicts - 1));
+            }
+            if (row.missingEventTimes) message.append('\n').append(text(R.string.import_events_pending_periods));
+            if (row.eventOverlaps != null && row.eventOverlaps.first != null) {
+                ScheduleConflicts.Hit hit = row.eventOverlaps.first;
+                String date = ScheduleDay.label(hit.date), start = PersonalEvent.formatTime(hit.start);
+                String detail = hit.end < 0 ? text(R.string.conflict_point, date, start, hit.name)
+                        : text(R.string.conflict_row, date, start + "–" + PersonalEvent.formatTime(hit.end),
+                                hit.name, hit.minutes);
+                message.append('\n').append(text(R.string.import_event_detail, row.eventOverlaps.count, detail));
             }
             warning.setText(message.toString().trim());
             warning.setVisibility(message.length() > 0 ? VISIBLE : GONE);
